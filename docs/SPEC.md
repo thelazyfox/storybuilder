@@ -24,7 +24,7 @@ A personal Android writing harness for short fiction. The author never edits tex
 
 ## System prompt
 
-Settings has an editable **system prompt**: the author's standing instructions for every story, sent with every request (drafting, edits, checks, imports). It starts with the no-condensing rules and the adult-fiction framing; **Reset to default** restores them. The app's own mechanics (file layout, tool usage) stay in code so they always match the app. Each story can add its own instructions in `notes.md` (More → Standing instructions).
+Settings has an editable **system prompt**: the author's standing instructions for every story, sent with every request (drafting, edits, checks, imports). It starts with defaults: adult-fiction framing, no condensing unless asked, richly descriptive prose, acts described rather than mentioned, and explicit rather than euphemistic language; **Reset to default** restores them. The app's own mechanics (file layout, tool usage) stay in code so they always match the app. Each story can add its own instructions in `notes.md` (More → Standing instructions).
 
 ## Providers and models
 

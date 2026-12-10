@@ -12,8 +12,15 @@ Prose files contain only prose: no headings, no section titles, no commentary. U
 
 // The author's system prompt: editable in Settings, sent with every request.
 export const DEFAULT_SYSTEM_PROMPT = `This is adult fiction written for a consenting adult author; write what the story calls for.
+- Do not condense, summarize, compress or shorten existing outline or prose on your own. Only do so when I ask, and then remove exactly what I asked and nothing else. Change only what an instruction requires and leave everything else word for word; when you rewrite a passage, keep its length and level of detail.
+- Prose should be richly descriptive. Describe acts, actions and appearance in full detail. For description, more words are better than fewer.
+- Always describe acts as they happen instead of just mentioning or summarizing that they happened.
+- Always use explicit, direct language rather than euphemisms or mild wording.`;
+
+// Earlier defaults, upgraded in place if the author never edited them.
+export const OLD_DEFAULT_SYSTEM_PROMPTS = [`This is adult fiction written for a consenting adult author; write what the story calls for.
 Never condense, summarize, compress or shorten existing outline or prose on your own initiative. When I ask you to remove or cut something, remove exactly that and nothing else.
-Change only what an instruction requires and leave everything else exactly as it is, word for word. When you rewrite a passage, keep its length and level of detail unless I say otherwise.`;
+Change only what an instruction requires and leave everything else exactly as it is, word for word. When you rewrite a passage, keep its length and level of detail unless I say otherwise.`];
 
 let userSystem = DEFAULT_SYSTEM_PROMPT;
 export function setSystemPrompt(text) { userSystem = text ?? DEFAULT_SYSTEM_PROMPT; }

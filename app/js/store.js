@@ -1,6 +1,6 @@
 // Stories, files, change groups (undo), settings.
 import * as db from './db.js';
-import { DEFAULT_SYSTEM_PROMPT, setSystemPrompt } from './prompts.js';
+import { DEFAULT_SYSTEM_PROMPT, OLD_DEFAULT_SYSTEM_PROMPTS, setSystemPrompt } from './prompts.js';
 
 export const DEFAULT_SETTINGS = {
   providers: [
@@ -46,6 +46,7 @@ export async function getSettings() {
 function mergeDefaults(s) {
   const d = structuredClone(DEFAULT_SETTINGS);
   if (!s) return d;
+  if (s.systemPrompt == null || OLD_DEFAULT_SYSTEM_PROMPTS.includes(s.systemPrompt)) s.systemPrompt = DEFAULT_SYSTEM_PROMPT;
   return {
     ...d, ...s,
     steps: { ...d.steps, ...(s.steps || {}) },
