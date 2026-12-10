@@ -7,7 +7,7 @@ import { exportZip, importZip } from './backup.js';
 import { importVeniceChat } from './veniceimport.js';
 import { DEFAULT_SYSTEM_PROMPT, parseOutline } from './prompts.js';
 
-export const VERSION = '0.3.1';
+export const VERSION = '0.3.2';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const view = $('view');
@@ -101,7 +101,7 @@ function paintStatus() {
   $('stopBtn').textContent = st.busy ? 'Stop' : 'Dismiss';
 }
 $('stopBtn').addEventListener('click', () => {
-  if (lastStatus.busy && cur.storyId) wf.stop(cur.storyId);
+  if (lastStatus.busy && cur.storyId) wf.stop(cur.storyId).then(() => render());
   else { lastStatus = {}; paintStatus(); }
 });
 
@@ -213,7 +213,7 @@ async function renderStory() {
   if (wf.isRunning(id) && !lastStatus.busy) lastStatus = { busy: 'Working…' };
   const job = await store.getJob(id);
   const resume = job && !wf.isRunning(id)
-    ? `<div class="banner"><span>Paused: ${esc(jobLabel(job))}</span><button class="btn pri sm" id="resumeJob">Resume</button><button class="btn sm" id="dropJob">Discard</button></div>` : '';
+    ? `<div class="banner"><span>${job.stopped ? 'Stopped' : 'Paused'}: ${esc(jobLabel(job))}</span><button class="btn pri sm" id="resumeJob">Resume</button><button class="btn sm" id="dropJob">Discard</button></div>` : '';
   const fn = { chat: tabChat, outline: tabOutline, read: tabRead, issues: tabIssues, more: tabMore }[cur.tab] || tabChat;
   await fn(c, resume, issues);
   $('resumeJob')?.addEventListener('click', () => act(id, () => wf.runJob(id)));
@@ -746,5 +746,6 @@ async function boot() {
     } catch { /* offline or unsupported */ }
   }
   render();
+  setTimeout(async () => { const ids = await wf.resumeInterrupted(); if (ids.length) toast('Picking up where it left off…'); }, 1500);
 }
 boot();

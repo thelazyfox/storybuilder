@@ -12,23 +12,49 @@ function status(storyId, text, extra = {}) { for (const fn of listeners) fn({ st
 
 const running = new Map(); // storyId -> AbortController
 export function isRunning(storyId) { return running.has(storyId); }
-export function stop(storyId) { running.get(storyId)?.abort(); }
+export async function stop(storyId) {
+  // A job the author stops stays paused until they resume it; it is not auto-resumed.
+  const job = await store.getJob(storyId);
+  if (job) await store.saveJob({ ...job, stopped: true });
+  running.get(storyId)?.abort();
+}
+
+// Keep the screen awake while anything runs; the browser drops the lock whenever
+// the app is hidden, so take it again when the app comes back.
+let wake = null;
+async function holdWake() {
+  if (!running.size || wake || document.visibilityState !== 'visible') return;
+  try { wake = await navigator.wakeLock?.request('screen'); wake?.addEventListener('release', () => { wake = null; }); } catch { wake = null; }
+}
+function dropWake() { if (!running.size && wake) { wake.release().catch(() => {}); wake = null; } }
+
+// Resume interrupted jobs (for example after the screen turned off) when the app is visible again.
+export async function resumeInterrupted() {
+  if (document.visibilityState !== 'visible') return [];
+  const resumed = [];
+  for (const job of await (await import('./db.js')).all('jobs')) {
+    if (job.stopped || running.has(job.storyId)) continue;
+    resumed.push(job.storyId);
+    runJob(job.storyId).catch(() => {});
+  }
+  return resumed;
+}
+if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { holdWake(); setTimeout(() => resumeInterrupted(), 1500); } });
 
 async function guard(storyId, fn) {
   if (running.has(storyId)) throw new Error('Something is already running for this story.');
   const ac = new AbortController();
   running.set(storyId, ac);
   status(storyId, 'Working…', { busy: true });
-  let lock = null;
-  try { lock = await navigator.wakeLock?.request('screen'); } catch { /* unsupported or denied */ }
+  holdWake();
   try { return await fn(ac.signal); }
   catch (e) {
     if (e.name === 'AbortError') { status(storyId, 'Stopped.', { busy: false }); return; }
     status(storyId, e.message, { busy: false, error: true });
     throw e;
   } finally {
-    lock?.release?.().catch(() => {});
     running.delete(storyId);
+    dropWake();
     status(storyId, '', { busy: false, done: true });
   }
 }
@@ -199,6 +225,7 @@ export async function runJob(storyId) {
   const settings = await store.getSettings();
   return guard(storyId, async (signal) => {
     let job = await store.getJob(storyId);
+    if (job?.stopped) { delete job.stopped; await store.saveJob(job); }
     while (job) {
       if (job.type === 'draft') await jobDraft(settings, job, signal);
       else if (job.type === 'checks') await jobChecks(settings, job, signal);
