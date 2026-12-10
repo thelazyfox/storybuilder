@@ -7,7 +7,7 @@ import { exportZip, importZip } from './backup.js';
 import { importVeniceChat } from './veniceimport.js';
 import { DEFAULT_SYSTEM_PROMPT, parseOutline, outlineSections, fileLabel } from './prompts.js';
 
-export const VERSION = '0.3.8';
+export const VERSION = '0.3.9';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const view = $('view');
@@ -223,7 +223,7 @@ function jobLabel(j) {
   if (j.type === 'draft') return `drafting, ${j.i} of ${j.sections.length} sections done`;
   if (j.type === 'checks') return `checks, ${j.i} of ${j.passes.length} passes done`;
   if (j.type === 'sync') return 'updating the draft to match the outline';
-  if (j.type === 'humanize') return `humanizer, ${j.i} parts done`;
+  if (j.type === 'humanize') return `humanizer, ${(j.done || []).length} parts done`;
   if (j.type === 'notes') return j.scope === 'outline' ? 'applying outline notes' : 'applying reader notes';
   return j.type;
 }

@@ -1,6 +1,6 @@
 // The story workflow: ideas → brief → outline → draft → checks → read → revise/sync.
 import * as store from './store.js';
-import { P, context, parseOutline, sectionPath, planOf, ISSUE_SCHEMA, humanizePrompt, EDITS_SCHEMA, fileLabel } from './prompts.js';
+import { P, context, fileBlock, parseOutline, sectionPath, planOf, ISSUE_SCHEMA, humanizePrompt, EDITS_SCHEMA, fileLabel } from './prompts.js';
 import { runAgent, complete, findUnique, PATH_RE, PLAN_FILES, PROSE_FILES, shrinks, words } from './agent.js';
 import { chat, parseJSONLoose } from './llm.js';
 import * as db from './db.js';
@@ -383,17 +383,23 @@ export async function bundledHumanizer() {
 async function humanizerSkill(settings) {
   return settings.humanizer.skill?.trim() ? settings.humanizer.skill : bundledHumanizer();
 }
+// Parts are independent here, so several run at once, each with only its own text
+// plus the outline and characters for context.
 async function jobHumanize(settings, job, signal) {
   const { storyId } = job;
   const skill = await humanizerSkill(settings);
   const model = store.modelByKey(settings, settings.humanizer.model) || settings.models[0];
   const files = await store.sectionFiles(storyId);
-  for (; job.i < files.length; job.i++) {
-    const path = files[job.i].path;
-    status(storyId, `Humanizer: ${fileLabel(path, statusOutline)}, ${job.i + 1} of ${files.length} (${model.label})`, { busy: true, progress: [job.i, files.length] });
-    const c = await load(storyId);
+  const c = await load(storyId);
+  job.done = job.done || [];
+  const todo = files.filter((f) => !job.done.includes(f.path));
+  let active = 0;
+  const tick = () => status(storyId, `Humanizer: ${job.done.length} of ${files.length} parts done (${model.label})`, { busy: true, progress: [job.done.length, files.length] });
+  tick();
+  const one = async (f) => {
+    const path = f.path;
     const base = { messages: [{ role: 'system', content: humanizePrompt(skill, path) },
-      { role: 'user', content: context({ notes: c.notes, characters: c.characters, outline: c.outline, story: c.storyText }) + `\n\nEdit only ${path}.` }], temperature: settings.temps.editing };
+      { role: 'user', content: context({ notes: c.notes, characters: c.characters, outline: c.outline }) + `\n\n${fileBlock(path, f.content)}\n\nEdit only ${path}.` }], temperature: settings.temps.editing };
     let res;
     try { res = await chat(settings, model, { ...base, response_format: { type: 'json_schema', json_schema: { name: 'edits', strict: true, schema: EDITS_SCHEMA } } }, { signal }); }
     catch (e) { if (e.status !== 400) throw e; res = await chat(settings, model, { ...base, response_format: { type: 'json_object' } }, { signal }); }
@@ -419,8 +425,16 @@ async function jobHumanize(settings, job, signal) {
     }
     const snap = await store.commitChange(change);
     if (snap) await report(storyId, snap);
-    await store.saveJob({ ...job, i: job.i + 1 });
-  }
+    job.done.push(path);
+    await store.saveJob({ ...job });
+    tick();
+  };
+  // Run up to 4 parts at a time.
+  const queue = [...todo];
+  const workers = Array.from({ length: Math.min(4, queue.length) }, async () => {
+    while (queue.length) { active++; try { await one(queue.shift()); } finally { active--; } }
+  });
+  await Promise.all(workers);
   await store.addChat(storyId, 'system', `Humanizer done: ${job.fixed} passage${job.fixed === 1 ? '' : 's'} reworded${job.held ? `, ${job.held} held for you (they would have cut text)` : ''}.`);
 }
 

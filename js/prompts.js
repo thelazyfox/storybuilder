@@ -160,7 +160,7 @@ export function humanizePrompt(skill, path) {
   const body = skill.replace(/^---[\s\S]*?---\s*/, '');
   return `${B()}
 
-You are applying the Humanizer skill below to the story's prose. Edit only ${path}; the rest of the story is there for context. Where the skill and the author's standing instructions disagree, the author's instructions win.
+You are applying the Humanizer skill below to the story's prose. Edit only ${path}; the outline and characters are there for context. Where the skill and the author's standing instructions disagree, the author's instructions win.
 
 Return targeted edits. Each edit replaces one exact passage of ${path} (copied character for character, from a phrase up to a paragraph) with its rewrite. Do not include unchanged passages. If the part has no tells, return no edits.
 Reply only with JSON: {"edits":[{"quote":"...","replacement":"..."}]}
