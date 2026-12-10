@@ -1,0 +1,103 @@
+# Storybuilder — spec
+
+Status: draft for sign-off
+
+A personal Android writing harness for short fiction. The author never edits text directly: he gives instructions, and an AI agent edits files. The outline and the story live as stored files, not as chat history, so they never degrade as a conversation grows.
+
+## Principles
+
+1. **Files are the source of truth; chat is disposable.** Every model request rebuilds its context from stored files plus only the last few chat turns.
+2. **The author instructs, the agent edits.** No manual text editing anywhere in the app.
+3. **Every agent change is undoable.**
+4. **Long operations are one tap.** Drafting, check pipelines and outline syncs run end to end without further clicks.
+
+## Platform and delivery
+
+- Installable web app (PWA) for Chrome on Android, plain HTML/CSS/JS with no build step.
+- Hosted on GitHub Pages from `thelazyfox/storybuilder`, deployed on push to `main`. The origin must never change: browser storage is tied to it.
+- Service worker caches the app shell for offline use; an update banner offers "Reload to update" when new code is deployed.
+- All data is stored on the device in IndexedDB. App updates never touch it.
+- Data schema carries a version number with forward migrations, so updates upgrade stored data in place.
+- Requests `navigator.storage.persist()` to protect against eviction.
+- The app calls model providers directly from the phone. No backend.
+
+## Providers and models
+
+- Providers are OpenAI-compatible endpoints: name, base URL, API key. Venice is preconfigured (`https://api.venice.ai/api/v1`); others (e.g. NanoGPT, Cleus) can be added.
+- Venice requests send `venice_parameters.include_venice_system_prompt: false`.
+- **My models**: a short curated list. Every model picker shows only this list. The full provider catalog (`GET /models`) appears only on an "Add model" screen, with search.
+- **Tool check on add**: adding a model runs a short tool-calling test (read, multi-step edit, long write, JSON schema). Models that fail are marked *text-only* and are never used for steps that edit files.
+- Initial list: `deepseek-v4-1-flash-1017-uncensored` (verified: all tool tests pass), `abliteration-abliterated-model-large-v2`, `qwen-3-6-plus`.
+- **Per-step model settings** (global defaults, overridable per story): Ideas, Outline, Draft, Revise, Sync, Notes. Checks take a list of models (see Checks).
+- Show token usage and estimated cost per turn and per story, using prices from the provider's model list where available.
+
+## Data model
+
+A **library** of stories. Each story has:
+
+| File | Purpose |
+|---|---|
+| `brief.md` | The locked-in story idea |
+| `outline.md` | The outline, section by section |
+| `story/NN.md` | One file per section or scene, numbered in reading order |
+| `notes.md` | Standing instructions for this story (voice, POV, tense, length target, things to avoid) |
+
+Plus non-file state:
+
+- **References**: other stories in the library used as source material (full text is sent).
+- **Snapshots**: a copy of each changed file before every agent edit, grouped per agent action. "Undo last change" restores the most recent group; a history list allows restoring any earlier one.
+- **Issues**: structured check findings with status `open`, `fixed`, `ignored`.
+- **Reader notes**: passages selected in the reader with the author's note on each.
+- **Sync marker**: the outline version the draft was last synced to.
+- **Chat log**: kept for display only; requests use just the most recent turns.
+
+## Agent
+
+- OpenAI-style tool calling: `list_files`, `read_file`, `write_file`, `edit_file` (exact unique match), `search`.
+- Each request sends: system prompt for the current phase, `notes.md`, `brief.md`, `outline.md`, and the full story when the phase needs it, plus the last few chat turns. Stories are short (5–6k words, longer ones possible), so whole-story context always fits.
+- The agent loop runs until the model stops calling tools or a step limit is hit. Every write or edit goes through the snapshot layer.
+- Progress is saved after every step. Android pauses background tabs, so an interrupted pipeline resumes from its last completed step when the app reopens.
+
+## Workflow
+
+### 1. Ideas
+Chat to explore story ideas. Inputs: the author's prompt and optionally one or more reference stories. **Lock idea** asks the agent to write `brief.md` from the conversation.
+
+### 2. Outline
+**Draft outline** writes `outline.md` from the brief. Each piece of feedback is a chat turn that edits `outline.md` in place. The outline view always shows the current file. Loop until satisfied.
+
+### 3. Draft
+**Draft story**, one tap: writes each section to `story/NN.md` in sequence, one request per section, each with the outline, brief, notes and everything drafted so far. Then runs the check pipeline automatically. Sets the sync marker.
+
+### 4. Checks
+A **pipeline** is a list of passes. Each pass has a check type (structural, continuity, or custom prompt) and a model; the pipeline repeats N times. One tap runs it all.
+
+Each pass:
+1. Sends the full story, outline and brief; asks for issues as strict JSON (`file`, `quote`, `problem`, `fix_type: auto | needs_author`).
+2. Applies `auto` issues immediately, each as its own snapshot group, logged as fixed.
+3. Adds `needs_author` issues to **Open issues**, deduplicated against existing open and ignored issues.
+
+Later passes see the text as already fixed by earlier passes.
+
+**Open issues** list: tapping an issue opens a chat turn with the issue and passage preloaded; the author gives instructions; resolving it marks it fixed. **Ignore** marks it ignored, and later passes don't raise it again.
+
+### 5. Read
+A reader view: clean typography, adjustable size and spacing, light, dark and sepia themes, remembered reading position, subtle section breaks, no file names.
+
+**Note for agent**: long-press to select a passage, add a note. Notes collect while reading. **Send notes** submits them all as one revision request, each tied to its passage, then runs the check pipeline.
+
+### 6. Revise
+- Free-form instructions in chat edit the story directly.
+- Outline changes: editing the outline after a draft exists shows an **Out of sync** badge. Any number of outline rounds can happen first. **Sync draft** sends the diff from the synced outline to the current one plus the full story; the agent rewrites every section affected directly or through knock-on effects, then runs the check pipeline and moves the sync marker.
+
+## Backup
+
+- **Export** a story or the whole library as a .zip of markdown files plus a JSON manifest; **Import** the same format.
+- A reminder to export appears if the last export is more than 14 days old.
+
+## Out of scope for v1
+
+- Cloud sync between devices.
+- Manual text editing.
+- EPUB export (possible later).
+- Streaming text into the reader while drafting (progress is shown per section instead).
