@@ -143,7 +143,9 @@ function locate(text, phrase, fromEnd) {
 }
 
 // onStep(id, state, detail): id is one of read | find | model | create; state is active | done | error.
-export async function importVeniceChat(file, onStep = () => {}) {
+// opts.instructions: the author's guidance for this import. opts.outlineOnly: skip the prose.
+export async function importVeniceChat(file, onStep = () => {}, opts = {}) {
+  const outlineOnly = !!opts.outlineOnly;
   onStep('read', 'active', file.name);
   const raw = await file.text();
   let json = null, msgs, fileTitle = null;
@@ -158,7 +160,9 @@ export async function importVeniceChat(file, onStep = () => {}) {
   const settings = await store.getSettings();
   const model = store.stepModel(settings, null, 'outline');
   const transcript = msgs.map((m, i) => `[#${i}] ${m.role.toUpperCase()}:\n${m.text}`).join('\n\n');
-  const sys = PROMPT + (settings.systemPrompt?.trim() ? `\n\nThe author's standing instructions (follow them):\n${settings.systemPrompt.trim()}` : '');
+  let sys = PROMPT + (settings.systemPrompt?.trim() ? `\n\nThe author's standing instructions (follow them):\n${settings.systemPrompt.trim()}` : '');
+  if (outlineOnly) sys += '\n\nThis import is for the plan only: produce title, brief, characters, outline and notes, and return an empty segments list. Do not look for prose.';
+  if (opts.instructions?.trim()) sys += `\n\nThe author's instructions for this import. They take priority over the defaults above, including where to find the outline and how to combine versions of it:\n${opts.instructions.trim()}`;
   const base = { messages: [{ role: 'system', content: sys }, { role: 'user', content: transcript }], temperature: 0.1 };
   const t0 = Date.now();
   let got = 0, thinking = false;
@@ -185,8 +189,10 @@ export async function importVeniceChat(file, onStep = () => {}) {
     err.raw = answer; err.finish = res.choices[0].finish_reason;
     throw err;
   }
-  if (!Array.isArray(out.segments) || !out.segments.length) { onStep('model', 'error', 'No prose found'); throw new Error('No finished prose was found in that chat.'); }
-  onStep('model', 'done', `${out.segments.length} sections found in ${Math.round((Date.now() - t0) / 1000)}s`);
+  if (outlineOnly) out.segments = [];
+  else if (!Array.isArray(out.segments) || !out.segments.length) { onStep('model', 'error', 'No prose found'); throw new Error('No finished prose was found in that chat. To bring in just the outline, choose "Outline and characters only".'); }
+  if (!out.outline?.trim()) { onStep('model', 'error', 'No outline'); throw new Error('No outline came back from that chat.'); }
+  onStep('model', 'done', outlineOnly ? `Outline with ${parseOutline(out.outline).length} sections in ${Math.round((Date.now() - t0) / 1000)}s` : `${out.segments.length} sections found in ${Math.round((Date.now() - t0) / 1000)}s`);
 
   onStep('create', 'active');
   if (out.outline) out.outline = normalizeOutline(out.outline, out.title || fileTitle);
@@ -208,15 +214,16 @@ export async function importVeniceChat(file, onStep = () => {}) {
   if (out.notes?.trim()) await store.writeFile(story.id, 'notes.md', out.notes.trim() + '\n', change);
   await store.commitChange(change);
   const s = await store.getStory(story.id);
-  s.syncedOutline = out.outline ? planOf(out.outline, out.characters) : null;
+  s.syncedOutline = out.outline && !outlineOnly ? planOf(out.outline, out.characters) : null;
   await store.saveStory(s);
   await store.addUsage(story.id, model, res.usage);
   const outlineCount = parseOutline(out.outline).length;
-  await store.addChat(story.id, 'system', `Imported from a Venice chat: ${out.segments.length} sections from ${msgs.length} messages.` +
+  if (opts.instructions?.trim()) await store.addChat(story.id, 'user', 'Import instructions:\n' + opts.instructions.trim());
+  await store.addChat(story.id, 'system', outlineOnly ? `Imported the outline and characters from a Venice chat (${outlineCount} sections). Review them on the Outline tab, then Draft story when ready.` : `Imported from a Venice chat: ${out.segments.length} sections from ${msgs.length} messages.` +
     (approx ? ` For ${approx} section${approx > 1 ? 's' : ''} the exact start or end couldn't be matched, so the whole message was used; check those in the reader.` : ''));
   onStep('create', 'done', `“${out.title || 'Imported story'}”${approx ? `, ${approx} section(s) used whole messages` : ''}`);
   const c = await load(story.id);
-  if (partsMismatch(c)) {
+  if (!outlineOnly && partsMismatch(c)) {
     onStep('align', 'active', `${c.sections.length} prose part(s), ${outlineCount} outline sections`);
     try { await alignParts(story.id); onStep('align', 'done', `Split into ${outlineCount} parts; text unchanged`); }
     catch (e) { onStep('align', 'error', `${e.message} You can retry with Line up parts.`); }

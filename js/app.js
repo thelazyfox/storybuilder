@@ -7,7 +7,7 @@ import { exportZip, importZip } from './backup.js';
 import { importVeniceChat } from './veniceimport.js';
 import { DEFAULT_SYSTEM_PROMPT, parseOutline, outlineSections, fileLabel } from './prompts.js';
 
-export const VERSION = '0.3.9';
+export const VERSION = '0.4.0';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const view = $('view');
@@ -151,19 +151,36 @@ async function renderLibrary() {
     location.hash = `#/s/${s.id}`;
   };
   $('expAll')?.addEventListener('click', exportAll);
-  $('vImp').onchange = (e) => { const f = e.target.files[0]; if (f) startImport(f); e.target.value = ''; };
+  $('vImp').onchange = (e) => { const f = e.target.files[0]; if (f) importOptions(f); e.target.value = ''; };
   paintImport();
 }
 // ---------- Venice import (runs in the background; navigation doesn't stop it) ----------
 const IMPORT_STEPS = { read: 'Read the file', find: 'Find the conversation', model: 'Pick out the outline and prose', create: 'Create the story', align: 'Line up parts with the outline' };
 let imp = null; // { name, steps: {id: {state, detail}}, error, storyId, done }
-async function startImport(file) {
+function importOptions(file) {
   if (imp && !imp.done) return toast('An import is already running.');
-  imp = { name: file.name, steps: {}, done: false };
+  sheet(`<h2>Import ${esc(file.name)}</h2>
+    <label class="f">What to import</label>
+    <label class="chk-row"><input type="radio" name="impWhat" value="all" checked> Outline, characters and prose</label>
+    <label class="chk-row"><input type="radio" name="impWhat" value="outline"> Outline and characters only</label>
+    <label class="f">Instructions for the importer (optional)</label>
+    <textarea id="impInstr" rows="5" placeholder="e.g. The outline is split across two versions: an older one around the middle of the chat that has full detail for the early sections, and a newer one near the end that adds the later sections. Combine them: keep the older version's detail for early sections and take the later sections from the newer one."></textarea>
+    <div class="row" style="margin-top:12px"><button class="btn pri" id="impGo">Import</button><button class="btn" id="impNo">Cancel</button></div>`, (el) => {
+    el.querySelector('#impNo').onclick = closeSheet;
+    el.querySelector('#impGo').onclick = () => {
+      const outlineOnly = el.querySelector('input[name=impWhat]:checked').value === 'outline';
+      const instructions = el.querySelector('#impInstr').value;
+      closeSheet(); startImport(file, { outlineOnly, instructions });
+    };
+  });
+}
+async function startImport(file, opts = {}) {
+  if (imp && !imp.done) return toast('An import is already running.');
+  imp = { name: file.name, steps: {}, done: false, outlineOnly: !!opts.outlineOnly };
   paintImport();
   const lock = await wakeLock();
   try {
-    const story = await importVeniceChat(file, (id, state, detail) => { imp.steps[id] = { state, detail }; paintImport(); });
+    const story = await importVeniceChat(file, (id, state, detail) => { imp.steps[id] = { state, detail }; paintImport(); }, opts);
     imp.storyId = story.id; imp.title = story.title;
     if (!location.hash.replace(/^#\/?/, '')) render();
     else toast(`Imported “${story.title}”.`, 5000);
@@ -179,10 +196,10 @@ function paintImport() {
   const icon = { done: '✓', active: '<span class="spin"></span>', error: '✕' };
   el.innerHTML = `<div class="card import">
     <div class="row" style="justify-content:space-between"><h3>Importing ${esc(imp.name)}</h3>${imp.done ? '<button class="link" id="impClose">Close</button>' : ''}</div>
-    ${Object.entries(IMPORT_STEPS).filter(([id]) => id !== 'align' || imp.steps.align).map(([id, label]) => { const st = imp.steps[id]; return `<div class="step ${st?.state || 'todo'}"><span class="ic">${st ? icon[st.state] : '○'}</span><div><div>${label}</div>${st?.detail ? `<div class="muted">${esc(st.detail)}</div>` : ''}</div></div>`; }).join('')}
+    ${Object.entries(IMPORT_STEPS).filter(([id]) => id !== 'align' || imp.steps.align).map(([id, label]) => { if (id === 'model' && imp.outlineOnly) label = 'Pick out the outline'; const st = imp.steps[id]; return `<div class="step ${st?.state || 'todo'}"><span class="ic">${st ? icon[st.state] : '○'}</span><div><div>${label}</div>${st?.detail ? `<div class="muted">${esc(st.detail)}</div>` : ''}</div></div>`; }).join('')}
     ${imp.error ? `<p class="bad">${esc(imp.error)}</p>` : ''}
     ${imp.raw != null ? `<details><summary class="muted">What the model returned (${imp.raw.length.toLocaleString()} characters${imp.finish ? `, finish: ${esc(imp.finish)}` : ''})</summary><pre class="raw">${esc(imp.raw.slice(0, 4000))}${imp.raw.length > 4000 ? '\n…' : ''}</pre></details>` : ''}
-    ${imp.storyId ? `<div class="row" style="margin-top:8px"><a class="btn pri" href="#/s/${esc(imp.storyId)}/read">Open “${esc(imp.title)}”</a></div>` : ''}
+    ${imp.storyId ? `<div class="row" style="margin-top:8px"><a class="btn pri" href="#/s/${esc(imp.storyId)}/${imp.outlineOnly ? 'outline' : 'read'}">Open “${esc(imp.title)}”</a></div>` : ''}
     ${!imp.done ? '<p class="muted" style="margin:8px 0 0">Keep the app open until this finishes. You can browse elsewhere in the app meanwhile.</p>' : ''}</div>`;
   $('impClose')?.addEventListener('click', () => { imp = null; paintImport(); });
 }

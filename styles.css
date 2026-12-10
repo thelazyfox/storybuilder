@@ -150,3 +150,4 @@ details.fold > summary .fold-meta { font-weight: 400; font-size: 13px; white-spa
 mark.note-hl { background: light-dark(#ffe58a, #6b5612); color: inherit; border-bottom: 2px solid light-dark(#e0b300, #e8c547); cursor: pointer; border-radius: 2px; }
 mark.note-hl.flash { outline: 2px solid var(--acc); }
 details.fold.has-note > summary .fold-name::after { content: " ●"; color: light-dark(#e0b300, #e8c547); font-size: 0.8em; }
+input[type=radio], input[type=checkbox] { accent-color: var(--acc); width: 20px; height: 20px; }
