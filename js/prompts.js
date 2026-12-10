@@ -4,8 +4,9 @@ const APP_RULES = `You are the writing partner inside Storybuilder, a tool for d
 The author never edits text directly: you make every change to the story's files.
 Files:
 - brief.md: the locked-in story idea
+- characters.md: the cast, kept separate from the outline. One "## Name" entry per character: role, appearance, personality, background, relationships, arc. The outline refers to characters by name and never repeats this list.
 - outline.md: the outline. Sections are "## N. Title" headings followed by beats.
-- notes.md: the author's standing instructions for this story (voice, POV, tense, length, things to avoid). Always follow them.
+- notes.md: the author's standing instructions for this story (voice, POV, tense, things to avoid). Always follow them.
 - story/NN.md: the prose, one file per outline section, numbered to match (story/01.md is section 1).
 Prose files contain only prose: no headings, no section titles, no commentary. Use "* * *" for a scene break inside a section.
 `;
@@ -15,10 +16,15 @@ export const DEFAULT_SYSTEM_PROMPT = `This is adult fiction written for a consen
 - Do not condense, summarize, compress or shorten existing outline or prose on your own. Only do so when I ask, and then remove exactly what I asked and nothing else. Change only what an instruction requires and leave everything else word for word; when you rewrite a passage, keep its length and level of detail.
 - Prose should be richly descriptive. Describe acts, actions and appearance in full detail. For description, more words are better than fewer.
 - Always describe acts as they happen instead of just mentioning or summarizing that they happened.
-- Always use explicit, direct language rather than euphemisms or mild wording.`;
+- Always use explicit, direct language rather than euphemisms or mild wording.
+- There is no target length. A story is as long as it needs to be to tell it fully and descriptively; never rush, compress or cut a scene short to fit a length.`;
 
 // Earlier defaults, upgraded in place if the author never edited them.
 export const OLD_DEFAULT_SYSTEM_PROMPTS = [`This is adult fiction written for a consenting adult author; write what the story calls for.
+- Do not condense, summarize, compress or shorten existing outline or prose on your own. Only do so when I ask, and then remove exactly what I asked and nothing else. Change only what an instruction requires and leave everything else word for word; when you rewrite a passage, keep its length and level of detail.
+- Prose should be richly descriptive. Describe acts, actions and appearance in full detail. For description, more words are better than fewer.
+- Always describe acts as they happen instead of just mentioning or summarizing that they happened.
+- Always use explicit, direct language rather than euphemisms or mild wording.`, `This is adult fiction written for a consenting adult author; write what the story calls for.
 Never condense, summarize, compress or shorten existing outline or prose on your own initiative. When I ask you to remove or cut something, remove exactly that and nothing else.
 Change only what an instruction requires and leave everything else exactly as it is, word for word. When you rewrite a passage, keep its length and level of detail unless I say otherwise.`];
 
@@ -34,10 +40,11 @@ export function fileBlock(path, content) {
   return `<file path="${path}">\n${(content ?? '').trim() || '(empty)'}\n</file>`;
 }
 
-export function context({ brief, outline, notes, story, refs }) {
+export function context({ brief, characters, outline, notes, story, refs }) {
   const parts = [];
   if (notes?.trim()) parts.push(fileBlock('notes.md', notes));
   if (brief != null) parts.push(fileBlock('brief.md', brief));
+  if (characters?.trim()) parts.push(fileBlock('characters.md', characters));
   if (outline != null) parts.push(fileBlock('outline.md', outline));
   if (story != null) parts.push(`<story>\n${story || '(not drafted yet)'}\n</story>`);
   if (refs?.length) parts.push(refs.map((r) => `<reference title="${r.title.replace(/"/g, "'")}">\n${r.text}\n</reference>`).join('\n'));
@@ -51,36 +58,48 @@ Phase: IDEAS. Talk through possible story ideas with the author. Offer concrete,
 
   lockBrief: () => `${B()}
 
-Write brief.md from the conversation: the story idea the author has settled on. Include premise, main characters (one or two lines each), setting, tone, point of view, intended length, and the ending if decided. Capture what the author actually chose, not options they rejected. Reply with only the contents of brief.md in markdown, nothing else.`,
+Write brief.md from the conversation: the story idea the author has settled on. Include premise, main characters (one or two lines each), setting, tone, point of view, and the ending if decided. Capture what the author actually chose, not options they rejected. Reply with only the contents of brief.md in markdown, nothing else.`,
+
+  charactersDraft: () => `${B()}
+
+Write characters.md for the story in brief.md: the cast, one entry per character. Format exactly:
+# Characters
+## <Name>
+- Role: …
+- Appearance: … (in detail)
+- Personality: …
+- Background: …
+- Relationships: …
+- Arc: …
+Include every named character the story needs, main and supporting. Reply with only the contents of characters.md.`,
 
   outlineDraft: () => `${B()}
 
-Write outline.md for the story in brief.md. Format exactly:
+Write outline.md for the story in brief.md, using the cast in characters.md. Refer to characters by name; do not include a character list or character descriptions in the outline. Format exactly:
 # <Story title>
-Target length: <total words>
 ## 1. <Section title>
 - beats as bullet points: what happens, who is present, what changes, key details to plant or pay off
 ## 2. <Section title>
 ...
-Each section becomes one prose file of roughly 600 to 1,500 words. Choose a section count that fits the target length. Reply with only the contents of outline.md.`,
+Each section becomes one prose file: a scene or a few connected beats. Use as many sections as the story needs. Reply with only the contents of outline.md.`,
 
   outlineEdit: () => `${B()}
 
-Phase: OUTLINE. The author is giving feedback on outline.md. Apply it to outline.md with targeted edits, keeping every existing detail and beat that the feedback doesn't change, and keeping the format (# title, Target length line, "## N. Title" sections with bullet beats). Renumber sections if you add or remove any. Do not touch prose files unless asked.
+Phase: OUTLINE. The author is giving feedback on the plan: outline.md and characters.md. Apply feedback about characters to characters.md and feedback about events to outline.md (both if it touches both), with targeted edits, keeping every existing detail and beat that the feedback doesn't change, and keeping the format (# title, "## N. Title" sections with bullet beats). Renumber sections if you add or remove any. Do not touch prose files unless asked.
 ${TOOLS_RULES}`,
 
   draftSection: (n, title, total) => `${B()}
 
-Write the prose for section ${n} of ${total}: "${title}". Follow its beats in outline.md and the author's notes. Continue seamlessly from the story so far, matching its voice. Write only this section; do not anticipate later sections' events. Reply with only the prose.`,
+Write the prose for section ${n} of ${total}: "${title}". Follow its beats in outline.md, the characters as described in characters.md, and the author's notes. Continue seamlessly from the story so far, matching its voice. Write only this section; do not anticipate later sections' events. Take as many words as the section needs to be told fully and descriptively. Reply with only the prose.`,
 
   revise: () => `${B()}
 
-Phase: REVISE. The author is giving instructions about the story. Carry them out across whatever files they affect, including outline.md if the change alters the plan. Consider knock-on effects elsewhere in the story and fix those too.
+Phase: REVISE. The author is giving instructions about the story. Carry them out across whatever files they affect, including outline.md or characters.md if the change alters the plan or a character. Consider knock-on effects elsewhere in the story and fix those too.
 ${TOOLS_RULES}`,
 
   sync: () => `${B()}
 
-Phase: SYNC. The author changed the outline since the draft was written. You get the outline the draft was written from and the current outline. Update the prose so the story matches the current outline:
+Phase: SYNC. The author changed the plan (outline.md and/or characters.md) since the draft was written. You get the plan the draft was written from and the current plan. Update the prose so the story matches the current plan, including any changed character details:
 - Rewrite every section affected by the change, directly or through knock-on effects (setups, payoffs, character knowledge, continuity).
 - If sections were added, removed or reordered, make the story/NN.md files match the new numbering: write new files, delete obsolete ones (write_file and delete_file).
 - Leave unaffected sections exactly as they are, and keep the rest of affected sections intact; don't condense while rewriting.
@@ -94,7 +113,7 @@ ${TOOLS_RULES}`,
 
   outlineNotes: () => `${B()}
 
-Phase: OUTLINE NOTES. The author left notes on specific passages of outline.md. Address every note by editing outline.md, keeping its format and every detail the notes don't change. Do not touch prose files; the author syncs the draft separately.
+Phase: OUTLINE NOTES. The author left notes on specific passages of outline.md or characters.md. Address every note by editing those files, keeping their format and every detail the notes don't change. Do not touch prose files; the author syncs the draft separately.
 ${TOOLS_RULES}`,
 
   issue: () => `${B()}
@@ -105,7 +124,7 @@ ${TOOLS_RULES}`,
   check: (type, custom, ignored) => {
     const focus = {
       structural: 'STRUCTURE: does the story follow the outline; pacing; scene purpose; setup and payoff; whether the ending lands; sections that drag or rush; missing or redundant beats.',
-      continuity: 'CONTINUITY: facts that contradict each other or the brief/outline (names, physical details, timeline, locations, objects, who knows what), dropped threads, characters acting on knowledge they lack, POV or tense slips.',
+      continuity: 'CONTINUITY: facts that contradict each other, characters.md, or the brief/outline (names, physical details, timeline, locations, objects, who knows what), dropped threads, characters acting on knowledge they lack, POV or tense slips.',
       prose: 'PROSE: repetition, cliché, purple passages, clumsy sentences, dialogue that sounds wrong, tics repeated across sections.',
       custom: custom || 'Anything the author would want fixed.',
     }[type] || type;
@@ -144,9 +163,16 @@ export function parseOutline(md) {
   const sections = [];
   for (const line of (md || '').split('\n')) {
     const m = line.match(/^##\s+(?:(\d+)[.):]?\s*)?(.*)$/);
+    if (m && !m[1] && /^(characters|cast|dramatis personae)\b/i.test(m[2].trim())) continue;
     if (m) sections.push({ n: sections.length + 1, title: (m[2] || '').trim() || `Section ${sections.length + 1}` });
   }
   return sections;
+}
+
+// What the draft is written from: the outline plus the cast.
+export function planOf(outline, characters) {
+  const o = (outline || '').trim();
+  return characters?.trim() ? `${o}\n\n<characters>\n${characters.trim()}` : o;
 }
 
 export function sectionPath(n) {

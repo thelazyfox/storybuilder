@@ -4,7 +4,7 @@
 // prose itself is copied verbatim, never rewritten.
 import * as store from './store.js';
 import { chat, parseJSONLoose } from './llm.js';
-import { sectionPath, parseOutline } from './prompts.js';
+import { sectionPath, parseOutline, planOf } from './prompts.js';
 
 const ROLE_KEYS = ['role', 'sender', 'author', 'from', 'speaker', 'type'];
 const TEXT_KEYS = ['content', 'text', 'message', 'body', 'parts', 'value'];
@@ -93,10 +93,11 @@ function titleOf(json) {
 
 const SCHEMA = {
   type: 'object', additionalProperties: false,
-  required: ['title', 'brief', 'outline', 'segments', 'notes'],
+  required: ['title', 'brief', 'characters', 'outline', 'segments', 'notes'],
   properties: {
     title: { type: 'string' },
     brief: { type: 'string' },
+    characters: { type: 'string' },
     outline: { type: 'string' },
     notes: { type: 'string' },
     segments: {
@@ -112,14 +113,17 @@ const SCHEMA = {
 const PROMPT = `You are importing a story that an author developed in a chat with an AI. The transcript's messages are numbered [#N].
 Work out the final state of the story and reply with JSON:
 - title: the story's title (make one up from the content if none was given)
-- brief: brief.md, a short markdown summary of the settled idea: premise, main characters, setting, tone, point of view, length
+- brief: brief.md, a short markdown summary of the settled idea: premise, main characters, setting, tone, point of view
+- characters: characters.md, the cast, kept out of the outline. Take every character description from the chat (including any character list that sits inside the outline) and keep all their details. Format:
+  # Characters
+  ## <Name>
+  - details as bullets (role, appearance, personality, background, relationships, arc: whatever the chat gives)
 - outline: outline.md in exactly this format:
   # <Title>
-  Target length: <words>
   ## 1. <Section title>
   - beats
   ## 2. ...
-  Start from the last iteration of the outline in the chat and reproduce it in full: keep its wording and every detail, beat and note; do not summarize or shorten it. Only reshape it into this format, and apply any changes the author asked for after that iteration. If the prose departs from the outline, keep the outline as written. If the chat has no outline, write one from the prose. It must have exactly one "## N." section per segment below, in the same order.
+  Start from the last iteration of the outline in the chat and reproduce it in full: keep its wording and every detail, beat and note; do not summarize or shorten it. Only reshape it into this format, and apply any changes the author asked for after that iteration. Move any character list or character descriptions out of the outline into characters; the outline's sections are story sections only. If the prose departs from the outline, keep the outline as written. If the chat has no outline, write one from the prose. It must have exactly one "## N." section per segment below, in the same order.
 - segments: the finished prose, in reading order, one entry per section. For each: message = the [#N] number of the assistant message holding the final accepted version of that section's prose; start = the first 6 to 10 words of that prose, copied exactly; end = the last 6 to 10 words, copied exactly. Leave out any chatter before or after the prose. When a section was rewritten several times, use the last version the author accepted.
 - notes: standing style instructions the author gave (voice, tense, POV, things to avoid), as short markdown bullets; empty string if none.`;
 
@@ -197,11 +201,12 @@ export async function importVeniceChat(file, onStep = () => {}) {
     await store.writeFile(story.id, sectionPath(i + 1), text.trim() + '\n', change);
   }
   if (out.brief) await store.writeFile(story.id, 'brief.md', out.brief.trim() + '\n', change);
+  if (out.characters?.trim()) await store.writeFile(story.id, 'characters.md', out.characters.trim() + '\n', change);
   if (out.outline) await store.writeFile(story.id, 'outline.md', out.outline.trim() + '\n', change);
   if (out.notes?.trim()) await store.writeFile(story.id, 'notes.md', out.notes.trim() + '\n', change);
   await store.commitChange(change);
   const s = await store.getStory(story.id);
-  s.syncedOutline = out.outline || null;
+  s.syncedOutline = out.outline ? planOf(out.outline, out.characters) : null;
   await store.saveStory(s);
   await store.addUsage(story.id, model, res.usage);
   const outlineCount = parseOutline(out.outline).length;

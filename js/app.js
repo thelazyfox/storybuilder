@@ -7,7 +7,7 @@ import { exportZip, importZip } from './backup.js';
 import { importVeniceChat } from './veniceimport.js';
 import { DEFAULT_SYSTEM_PROMPT } from './prompts.js';
 
-export const VERSION = '0.2.1';
+export const VERSION = '0.2.2';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const view = $('view');
@@ -242,7 +242,7 @@ async function tabChat(c, resume) {
     acts.push(`<button class="btn pri sm" id="aLock" ${dis || (log.some((m) => m.role === 'user') ? '' : 'disabled')}>Lock idea</button>`);
     acts.push(`<button class="btn sm" id="aRefs" ${dis}>References (${(c.story.refs || []).length})</button>`);
   } else if (!c.outline) {
-    acts.push(`<button class="btn pri sm" id="aOutline" ${dis}>Draft outline</button>`);
+    acts.push(`<button class="btn pri sm" id="aOutline" ${dis}>Draft characters and outline</button>`);
   } else if (!c.sections.length) {
     acts.push(`<button class="btn pri sm" id="aDraft" ${dis}>Draft story</button>`);
     if (oNotes.length) acts.push(`<button class="btn sm" id="aONotes" ${dis}>Send ${oNotes.length} outline note${oNotes.length > 1 ? 's' : ''}</button>`);
@@ -331,14 +331,18 @@ async function tabOutline(c, resume) {
     ${sync ? `<div class="banner"><span><span class="badge warn">Out of sync</span> The outline changed since the draft was written.</span></div>` : ''}
     <div class="reader-bar">${notes.length ? `<button class="btn pri sm" id="oSend" ${busy ? 'disabled' : ''}>Send ${notes.length} note${notes.length > 1 ? 's' : ''}</button><button class="btn sm" id="oList">Notes</button>` : ''}<button class="btn ${need && !notes.length ? 'pri' : ''} sm" id="oDraft" ${busy || !need ? 'disabled' : ''}>Draft story</button></div>
     ${c.outline && !need ? '<p class="muted" style="text-align:right;margin:-4px 0 8px">The draft matches this outline.</p>' : ''}
-    <div class="card md" id="outlineDoc" data-file="outline.md">${c.outline ? md(c.outline) : '<p class="muted">No outline yet.</p>'}</div>
+    <div id="planDoc">
+      <details class="card" ${ls.get('charsOpen', true) ? 'open' : ''} id="charsBox"><summary>Characters</summary><div class="md" style="margin-top:10px" data-file="characters.md">${c.characters?.trim() ? md(c.characters.replace(/^\s*#\s+[^\n]*\n/, '')) : '<p class="muted">No characters yet. They\'re drafted along with the outline, or ask for them in Chat.</p>'}</div></details>
+      <div class="card md" id="outlineDoc" data-file="outline.md">${c.outline ? md(c.outline) : '<p class="muted">No outline yet.</p>'}</div>
+    </div>
     <details class="card"><summary>Brief</summary><div class="md" style="margin-top:10px">${c.brief ? md(c.brief) : '<p class="muted">No brief yet. Lock an idea in Chat.</p>'}</div></details>
-    <p class="muted">Select text in the outline to leave a note for the agent, or describe a change in Chat.</p>
+    <p class="muted">Select text in the characters or outline to leave a note for the agent, or describe a change in Chat.</p>
     <button class="btn pri fab" id="noteFab" hidden>Note for agent</button>`;
   $('oSend')?.addEventListener('click', () => act(id, () => wf.sendNotes(id, 'outline')));
   $('oList')?.addEventListener('click', () => notesSheet(id, 'outline'));
   $('oDraft')?.addEventListener('click', () => draftStoryClick(c));
-  if (c.outline) noteSelection(id, 'outline', $('outlineDoc'), '[data-file]');
+  $('charsBox').ontoggle = () => ls.set('charsOpen', $('charsBox').open);
+  if (c.outline || c.characters) noteSelection(id, 'outline', $('planDoc'), '[data-file]');
 }
 
 // Draft story: writes the draft if there is none, otherwise updates it to match the outline.
@@ -353,7 +357,7 @@ async function draftStoryClick(c) {
 }
 
 // Notes for the agent: select text, tap the button, write the note.
-function scoped(notes, scope) { return notes.filter((n) => (n.file === 'outline.md' ? 'outline' : 'story') === scope); }
+function scoped(notes, scope) { return notes.filter((n) => (['outline.md', 'characters.md'].includes(n.file) ? 'outline' : 'story') === scope); }
 function noteSelection(id, tab, container, fileSel) {
   const fab = $('noteFab');
   let sel = null;

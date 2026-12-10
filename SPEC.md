@@ -24,7 +24,7 @@ A personal Android writing harness for short fiction. The author never edits tex
 
 ## System prompt
 
-Settings has an editable **system prompt**: the author's standing instructions for every story, sent with every request (drafting, edits, checks, imports). It starts with defaults: adult-fiction framing, no condensing unless asked, richly descriptive prose, acts described rather than mentioned, and explicit rather than euphemistic language; **Reset to default** restores them. The app's own mechanics (file layout, tool usage) stay in code so they always match the app. Each story can add its own instructions in `notes.md` (More → Standing instructions).
+Settings has an editable **system prompt**: the author's standing instructions for every story, sent with every request (drafting, edits, checks, imports). It starts with defaults: adult-fiction framing, no condensing unless asked, richly descriptive prose, acts described rather than mentioned, explicit rather than euphemistic language, and no target length; **Reset to default** restores them. The app's own mechanics (file layout, tool usage) stay in code so they always match the app. Each story can add its own instructions in `notes.md` (More → Standing instructions).
 
 ## Providers and models
 
@@ -43,7 +43,8 @@ A **library** of stories. Each story has:
 | File | Purpose |
 |---|---|
 | `brief.md` | The locked-in story idea |
-| `outline.md` | The outline, section by section |
+| `characters.md` | The cast, kept separate from the outline: one entry per character |
+| `outline.md` | The outline, section by section; refers to characters by name |
 | `story/NN.md` | One file per section or scene, numbered in reading order |
 | `notes.md` | Standing instructions for this story (voice, POV, tense, length target, things to avoid) |
 
@@ -59,7 +60,7 @@ Plus non-file state:
 ## Agent
 
 - OpenAI-style tool calling: `list_files`, `read_file`, `write_file`, `edit_file` (exact unique match), `search`.
-- Each request sends: system prompt for the current phase, `notes.md`, `brief.md`, `outline.md`, and the full story when the phase needs it, plus the last few chat turns. Stories are short (5–6k words, longer ones possible), so whole-story context always fits.
+- Each request sends: system prompt for the current phase, `notes.md`, `brief.md`, `outline.md`, and the full story when the phase needs it, plus the last few chat turns. Stories have no target length; they run as long as they need (so far 5–6k words, potentially 20–30k), and whole-story context fits comfortably.
 - The agent loop runs until the model stops calling tools or a step limit is hit. Every write or edit goes through the snapshot layer.
 - Progress is saved after every step. Android pauses background tabs, so an interrupted pipeline resumes from its last completed step when the app reopens.
 
@@ -69,7 +70,7 @@ Plus non-file state:
 Chat to explore story ideas. Inputs: the author's prompt and optionally one or more reference stories. **Lock idea** asks the agent to write `brief.md` from the conversation.
 
 ### 2. Outline
-**Draft outline** writes `outline.md` from the brief. Each piece of feedback is a chat turn that edits `outline.md` in place. The outline view always shows the current file. Loop until satisfied.
+**Draft characters and outline** writes `characters.md`, then `outline.md`, from the brief. The Outline tab shows the characters above the outline; both take notes for the agent. Changes to either mark the draft out of sync. Each piece of feedback is a chat turn that edits `outline.md` in place. The outline view always shows the current file. Loop until satisfied.
 
 **Outline notes**: select text in the outline, add a note; **Send notes** applies them all to `outline.md` in one agent pass. Outline notes never touch prose and never trigger drafting or syncing; those stay manual so the outline can go through several rounds first.
 

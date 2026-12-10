@@ -2,7 +2,7 @@
 import * as store from './store.js';
 import { chat, LLMError } from './llm.js';
 
-export const PATH_RE = /^(brief|outline|notes)\.md$|^story\/\d{2,3}\.md$/;
+export const PATH_RE = /^(brief|characters|outline|notes)\.md$|^story\/\d{2,3}\.md$/;
 
 export const TOOLS = [
   fn('list_files', 'List the story files with their word counts.', {}),
@@ -43,7 +43,7 @@ export function findUnique(text, needle) {
 export async function execTool(storyId, name, args, change) {
   const p = args?.path;
   if (['read_file', 'write_file', 'edit_file', 'delete_file'].includes(name) && !PATH_RE.test(p || '')) {
-    return `ERROR: invalid path "${p}". Allowed: brief.md, outline.md, notes.md, story/NN.md`;
+    return `ERROR: invalid path "${p}". Allowed: brief.md, characters.md, outline.md, notes.md, story/NN.md`;
   }
   switch (name) {
     case 'list_files': {
