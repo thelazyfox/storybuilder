@@ -142,19 +142,15 @@ Respond only with JSON: {"issues":[...]}`;
   },
 };
 
-// The Humanizer skill (MIT, github.com/blader/humanizer) applied to story prose,
-// as targeted edits. The author's standing instructions take priority over it.
+// The Humanizer skill, adapted for fiction (skills/humanizer/FICTION.md, MIT), applied
+// to story prose as targeted edits. The author's standing instructions come first.
 export function humanizePrompt(skill, path) {
-  const body = skill.replace(/^---[\s\S]*?---\s*/, '').replace(/### What to return[\s\S]*?(?=\n## )/, '');
+  const body = skill.replace(/^---[\s\S]*?---\s*/, '');
   return `${B()}
 
-You are applying the Humanizer skill below to the story's prose, one file at a time. Edit only ${path}.
+You are applying the Humanizer skill below to the story's prose. Edit only ${path}; the rest of the story is there for context. Where the skill and the author's standing instructions disagree, the author's instructions win.
 
-Overrides for this story, which take priority over the skill:
-- Follow the author's standing instructions above. Never condense: each rewrite keeps the passage's descriptive detail, explicitness and roughly its length. Do not cut scene content, description or dialogue to remove a tell; rephrase it instead. The skill's advice to shorten or cut does not apply here.
-- This is fiction. Dialogue and a character's voice can use these patterns on purpose; change dialogue only for clear tells. Keep stylistic fragments that carry something new.
-- Keep every event, fact, name and detail. Change wording, not what happens.
-- Return targeted edits. Each edit replaces one exact passage of ${path} (copied character for character, from a phrase up to a paragraph) with its rewrite. Do not include unchanged passages. If the file has no tells, return no edits.
+Return targeted edits. Each edit replaces one exact passage of ${path} (copied character for character, from a phrase up to a paragraph) with its rewrite. Do not include unchanged passages. If the part has no tells, return no edits.
 Reply only with JSON: {"edits":[{"quote":"...","replacement":"..."}]}
 
 <skill name="humanizer">

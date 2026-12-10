@@ -20,4 +20,4 @@ The deployed origin (`thelazyfox.github.io`) must not change: browser storage is
 
 ## Third-party
 
-`skills/humanizer/` is the [Humanizer](https://github.com/blader/humanizer) skill by Siqi Chen (MIT, see its LICENSE), vendored at commit a32f244. Storybuilder applies it to story prose after drafting.
+`skills/humanizer/` is the [Humanizer](https://github.com/blader/humanizer) skill by Siqi Chen (MIT, see its LICENSE), vendored at commit a32f244 as `SKILL.md`. `FICTION.md` is Storybuilder's fiction adaptation of it, which is what the app runs on story prose after drafting.

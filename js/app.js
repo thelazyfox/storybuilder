@@ -7,7 +7,7 @@ import { exportZip, importZip } from './backup.js';
 import { importVeniceChat } from './veniceimport.js';
 import { DEFAULT_SYSTEM_PROMPT, parseOutline } from './prompts.js';
 
-export const VERSION = '0.2.6';
+export const VERSION = '0.2.7';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const view = $('view');
@@ -611,9 +611,12 @@ async function renderSettings(sub) {
     <label class="f">Custom check instructions (for "Custom" passes)</label><textarea id="custom" rows="3">${esc(s.checks.custom)}</textarea>
 
     <h2>Humanizer</h2>
-    <p class="muted">Rewords AI-writing patterns in the prose (the <a href="https://github.com/blader/humanizer">Humanizer</a> skill), as targeted edits. Your system prompt takes priority, so it never condenses; edits that would cut text are held for you in Issues.</p>
+    <p class="muted">Rewords AI-writing patterns in the prose as targeted edits, using a fiction adaptation of the <a href="https://github.com/blader/humanizer">Humanizer</a> skill. It may trim padding but never description; edits that would cut a passage by more than 40% are held for you in Issues.</p>
     <label class="chk-row"><input type="checkbox" id="humAfter" ${s.humanizer.afterDraft ? 'checked' : ''}> Run automatically after Draft story, before checks</label>
     <label class="f">Humanizer model</label><select id="humModel">${modelOptions(s, s.humanizer.model)}</select>
+    <details class="card" style="margin-top:12px"><summary>Humanizer instructions${s.humanizer.skill?.trim() ? ' (edited)' : ''}</summary>
+      <textarea id="humSkill" rows="16" style="margin-top:10px;font-size:14px" placeholder="Loading…"></textarea>
+      <div class="row" style="margin-top:8px"><button class="btn" id="humSave">Save</button><button class="btn" id="humReset">Reset to default</button></div></details>
 
     <h2>Writing</h2>
     <label class="f">Temperature for drafting and ideas</label><input type="number" id="tW" step="0.1" min="0" max="2" value="${s.temps.writing}">
@@ -659,6 +662,9 @@ async function renderSettings(sub) {
   num('hist', (v) => (s.historyTurns = Math.max(2, Math.round(v))));
   num('maxOut', (v) => (s.maxOutputTokens = Math.max(4000, Math.round(v))));
   $('humAfter').onchange = async () => { s.humanizer.afterDraft = $('humAfter').checked; await save(); toast('Saved.'); };
+  wf.bundledHumanizer().then((t) => { const el = $('humSkill'); if (el) el.value = s.humanizer.skill?.trim() ? s.humanizer.skill : t; }).catch(() => {});
+  $('humSave').onclick = async () => { const t = $('humSkill').value; const def = await wf.bundledHumanizer(); s.humanizer.skill = t.trim() === def.trim() ? null : t; await save(); toast('Humanizer instructions saved.'); };
+  $('humReset').onclick = async () => { if (await confirmSheet('Replace your humanizer instructions with the default?', 'Reset')) { s.humanizer.skill = null; await save(); render(); } };
   $('humModel').onchange = async () => { s.humanizer.model = $('humModel').value; await save(); toast('Saved.'); };
   $('custom').onchange = async () => { s.checks.custom = $('custom').value; await save(); toast('Saved.'); };
   $('expAll2').onclick = exportAll;

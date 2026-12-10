@@ -295,16 +295,19 @@ async function jobNotes(settings, job, signal) {
 }
 
 // ---------- humanizer ----------
-let skillText = null;
-async function humanizerSkill() {
-  if (skillText) return skillText;
-  const r = await fetch(new URL('../skills/humanizer/SKILL.md', import.meta.url));
+let bundledSkill = null;
+export async function bundledHumanizer() {
+  if (bundledSkill) return bundledSkill;
+  const r = await fetch(new URL('../skills/humanizer/FICTION.md', import.meta.url));
   if (!r.ok) throw new Error("Couldn't load the Humanizer skill.");
-  return (skillText = await r.text());
+  return (bundledSkill = await r.text());
+}
+async function humanizerSkill(settings) {
+  return settings.humanizer.skill?.trim() ? settings.humanizer.skill : bundledHumanizer();
 }
 async function jobHumanize(settings, job, signal) {
   const { storyId } = job;
-  const skill = await humanizerSkill();
+  const skill = await humanizerSkill(settings);
   const model = store.modelByKey(settings, settings.humanizer.model) || settings.models[0];
   const files = await store.sectionFiles(storyId);
   for (; job.i < files.length; job.i++) {
@@ -326,8 +329,9 @@ async function jobHumanize(settings, job, signal) {
       const hit = findUnique(text, ed.quote);
       if (hit.error) continue; // stale or misquoted: skip quietly
       const rec = { storyId, file: path, quote: ed.quote, type: 'humanizer', model: model.label, ts: Date.now(), fp: fingerprint(path, ed.quote) };
-      if (shrinks(ed.quote, ed.replacement, { minWords: 25, ratio: 0.75 })) {
-        await store.saveIssue({ ...rec, status: 'open', problem: `The Humanizer suggested a shorter version, so it was held for you. Suggested: "${ed.replacement}"` });
+      // Trimming padding is allowed; a big cut to a long passage is held for the author.
+      if (shrinks(ed.quote, ed.replacement, { minWords: 30, ratio: 0.6 })) {
+        await store.saveIssue({ ...rec, status: 'open', problem: `The Humanizer suggested a much shorter version, so it was held for you. Suggested: "${ed.replacement}"` });
         job.held++;
         continue;
       }

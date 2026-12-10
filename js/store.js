@@ -29,7 +29,7 @@ export const DEFAULT_SETTINGS = {
   },
   temps: { writing: 0.8, editing: 0.5, checks: 0.2 },
   systemPrompt: DEFAULT_SYSTEM_PROMPT,
-  humanizer: { afterDraft: true, model: 'venice:deepseek-v4-1-flash-1017-uncensored' },
+  humanizer: { afterDraft: true, model: 'venice:deepseek-v4-1-flash-1017-uncensored', skill: null },
   maxOutputTokens: 64000,
   historyTurns: 8,
   lastExport: null,
