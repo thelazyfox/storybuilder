@@ -4,7 +4,7 @@
 // prose itself is copied verbatim, never rewritten.
 import * as store from './store.js';
 import { chat } from './llm.js';
-import { sectionPath } from './prompts.js';
+import { sectionPath, parseOutline } from './prompts.js';
 
 const ROLE_KEYS = ['role', 'sender', 'author', 'from', 'speaker', 'type'];
 const TEXT_KEYS = ['content', 'text', 'message', 'body', 'parts', 'value'];
@@ -119,7 +119,7 @@ Work out the final state of the story and reply with JSON:
   ## 1. <Section title>
   - beats
   ## 2. ...
-  Use the latest outline from the chat, updated for any changes the author asked for later. If there was no outline, write one from the prose. It must have exactly one "## N." section per segment below, in the same order.
+  Start from the last iteration of the outline in the chat and reproduce it in full: keep its wording and every detail, beat and note; do not summarize or shorten it. Only reshape it into this format, and apply any changes the author asked for after that iteration. If the prose departs from the outline, keep the outline as written. If the chat has no outline, write one from the prose. It must have exactly one "## N." section per segment below, in the same order.
 - segments: the finished prose, in reading order, one entry per section. For each: message = the [#N] number of the assistant message holding the final accepted version of that section's prose; start = the first 6 to 10 words of that prose, copied exactly; end = the last 6 to 10 words, copied exactly. Leave out any chatter before or after the prose. When a section was rewritten several times, use the last version the author accepted.
 - notes: standing style instructions the author gave (voice, tense, POV, things to avoid), as short markdown bullets; empty string if none.`;
 
@@ -183,7 +183,9 @@ export async function importVeniceChat(file, onStatus = () => {}) {
   s.syncedOutline = out.outline || null;
   await store.saveStory(s);
   await store.addUsage(story.id, model, res.usage);
+  const outlineCount = parseOutline(out.outline).length;
   await store.addChat(story.id, 'system', `Imported from a Venice chat: ${out.segments.length} sections from ${msgs.length} messages.` +
+    (outlineCount !== out.segments.length ? ` The outline has ${outlineCount} sections but ${out.segments.length} were imported; ask the agent to line them up before syncing.` : '') +
     (approx ? ` For ${approx} section${approx > 1 ? 's' : ''} the exact start or end couldn't be matched, so the whole message was used; check those in the reader.` : ''));
   return story;
 }
