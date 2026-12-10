@@ -6,7 +6,7 @@ import { checkModel } from './modelcheck.js';
 import { exportZip, importZip } from './backup.js';
 import { importVeniceChat } from './veniceimport.js';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.1.1';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const view = $('view');
@@ -142,7 +142,7 @@ async function renderLibrary() {
   view.innerHTML = `
     ${needKey ? `<div class="banner"><span>Add your Venice API key to get started.</span><a class="btn pri" href="#/settings">Settings</a></div>` : ''}
     ${stale ? `<div class="banner"><span>Last backup: ${ago(settings.lastExport)}. Your stories only live on this device.</span><button class="btn" id="expAll">Export all</button></div>` : ''}
-    <div class="actions"><button class="btn pri" id="newStory">New story</button><label class="btn" style="display:inline-grid;place-items:center">Import Venice chat<input type="file" id="vImp" accept=".json,application/json" hidden></label></div>
+    <div class="actions"><button class="btn pri" id="newStory">New story</button><label class="btn" style="display:inline-grid;place-items:center">Import Venice chat<input type="file" id="vImp" accept=".txt,.md,.json,text/plain,application/json" hidden></label></div>
     ${rows.join('') || '<div class="empty">No stories yet.</div>'}`;
   $('newStory').onclick = async () => {
     const s = await store.createStory('Untitled story');

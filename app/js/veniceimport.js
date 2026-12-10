@@ -1,4 +1,4 @@
-// Import a story from an exported Venice chat (JSON). The file is searched for
+// Import a story from an exported Venice chat (text export, or JSON). The file is searched for
 // the conversation rather than assuming one exact format. A model then picks out
 // the final outline and which assistant messages hold the finished prose; the
 // prose itself is copied verbatim, never rewritten.
@@ -59,6 +59,33 @@ export function extractMessages(json) {
   walk(json, 0);
   return best;
 }
+// Venice's text export:
+//   # Conversation: <title>
+//   ***12/10/2026, 10:41:04 AM - User:***
+//   <message>
+//   ---
+//   ***12/10/2026, 10:41:11 AM - Venice:***
+//   <message>
+export function parseVeniceText(txt) {
+  const lines = txt.replace(/\r\n?/g, '\n').split('\n');
+  const head = /^\*\*\*(.*?)\s-\s([^*]+?):\*\*\*\s*$/;
+  const title = (lines.find((l) => /^#\s+Conversation:/i.test(l)) || '').replace(/^#\s+Conversation:\s*/i, '').trim() || null;
+  const msgs = [];
+  let cur = null;
+  const close = () => {
+    if (!cur) return;
+    const body = cur.lines.join('\n').replace(/\n\s*---\s*\n*$/, '').trim();
+    if (body) msgs.push({ role: cur.role, text: body });
+  };
+  for (const l of lines) {
+    const m = l.match(head);
+    if (m) { close(); cur = { role: /^user$/i.test(m[2].trim()) ? 'user' : 'assistant', lines: [] }; continue; }
+    if (cur) cur.lines.push(l);
+  }
+  close();
+  return { title, msgs };
+}
+
 function titleOf(json) {
   for (const k of ['title', 'name', 'chatTitle', 'conversationTitle']) if (typeof json?.[k] === 'string' && json[k].trim()) return json[k].trim();
   return null;
@@ -112,9 +139,11 @@ function locate(text, phrase, fromEnd) {
 
 export async function importVeniceChat(file, onStatus = () => {}) {
   onStatus('Reading the file…');
-  let json;
-  try { json = JSON.parse(await file.text()); } catch { throw new Error("That file isn't valid JSON."); }
-  const msgs = extractMessages(json);
+  const raw = await file.text();
+  let json = null, msgs, fileTitle = null;
+  try { json = JSON.parse(raw); } catch { /* not JSON: try the text export */ }
+  if (json) { msgs = extractMessages(json); fileTitle = titleOf(json); }
+  else { const t = parseVeniceText(raw); msgs = t.msgs; fileTitle = t.title; }
   if (msgs.filter((m) => m.role === 'assistant').length < 1) throw new Error("Couldn't find a conversation in that file.");
   const settings = await store.getSettings();
   const model = store.stepModel(settings, null, 'outline');
@@ -134,7 +163,7 @@ export async function importVeniceChat(file, onStatus = () => {}) {
   if (!Array.isArray(out.segments) || !out.segments.length) throw new Error('No finished prose was found in that chat.');
 
   onStatus('Creating the story…');
-  const story = await store.createStory(out.title || titleOf(json) || 'Imported story');
+  const story = await store.createStory(out.title || fileTitle || 'Imported story');
   const change = store.beginChange(story.id, 'Import from Venice chat');
   let approx = 0;
   for (const [i, seg] of out.segments.entries()) {
