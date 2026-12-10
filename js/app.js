@@ -7,7 +7,7 @@ import { exportZip, importZip } from './backup.js';
 import { importVeniceChat } from './veniceimport.js';
 import { DEFAULT_SYSTEM_PROMPT, parseOutline, outlineSections, fileLabel } from './prompts.js';
 
-export const VERSION = '0.4.2';
+export const VERSION = '0.4.3';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const view = $('view');
@@ -95,23 +95,34 @@ function paintStatus() {
   const bar = $('statusbar');
   const st = cur.storyId ? lastStatus : {};
   const text = st.busy || st.error || st.info;
-  bar.hidden = !text;
+  const inChat = cur.tab === 'chat' && $('chatStatus');
+  if (inChat) {
+    const box = $('chatStatus');
+    const nearBottom = innerHeight + scrollY >= document.body.scrollHeight - 160;
+    box.hidden = !text;
+    box.classList.toggle('error', !!st.error);
+    box.innerHTML = text ? `${st.busy ? '<span class="spin"></span>' : ''}<span class="t">${esc(text)}</span>${st.error && st.details ? '<button class="link" data-st="details">Details</button>' : ''}<button class="link" data-st="stop">${st.busy ? 'Stop' : 'Dismiss'}</button>` : '';
+    if (text && nearBottom) window.scrollTo(0, document.body.scrollHeight);
+  }
+  bar.hidden = !text || !!inChat;
   bar.classList.toggle('error', !!st.error);
   $('statusText').innerHTML = text ? (st.busy ? '<span class="row" style="flex-wrap:nowrap"><span class="spin"></span><span>' + esc(text) + '</span></span>' : esc(text)) : '';
   $('stopBtn').textContent = st.busy ? 'Stop' : 'Dismiss';
   $('detailsBtn').hidden = !(st.error && st.details);
 }
-$('detailsBtn').addEventListener('click', () => {
+function showDetails() {
   const d = lastStatus.details || '';
   sheet(`<h2>Error details</h2><p>${esc(lastStatus.error)}</p><pre class="raw">${esc(d)}</pre><div class="row" style="margin-top:10px"><button class="btn" id="errCopy">Copy</button><button class="btn" id="errX">Close</button></div>`, (el) => {
     el.querySelector('#errX').onclick = closeSheet;
     el.querySelector('#errCopy').onclick = async () => { try { await navigator.clipboard.writeText(lastStatus.error + '\n\n' + d); toast('Copied.'); } catch { toast("Couldn't copy."); } };
   });
-});
-$('stopBtn').addEventListener('click', () => {
+}
+function stopOrDismiss() {
   if (lastStatus.busy && cur.storyId) wf.stop(cur.storyId).then(() => render());
   else { lastStatus = {}; paintStatus(); }
-});
+}
+$('detailsBtn').addEventListener('click', showDetails);
+$('stopBtn').addEventListener('click', stopOrDismiss);
 
 // ---------- routing ----------
 const cur = { storyId: null, tab: 'chat' };
@@ -286,6 +297,7 @@ async function tabChat(c, resume) {
   view.innerHTML = `${resume}
     ${issue ? `<div class="banner"><span><b>Discussing an issue:</b> ${esc(issue.problem)}</span><button class="btn sm" id="iDone">Mark resolved</button><button class="btn sm" id="iClose">Stop discussing</button></div>` : ''}
     <div class="chat" id="chatLog">${log.length ? log.map((m) => m.role === 'assistant' ? `<div class="msg assistant">${md(m.content)}</div>` : m.role === 'report' ? reportHtml(m, snapIds, c.outline) : `<div class="msg ${m.role}">${esc(m.content)}</div>`).join('') : `<div class="empty">${esc(hint)}</div>`}</div>
+    <div class="chat-status" id="chatStatus" hidden></div>
     <div class="chat-pad" style="height:${acts.length ? 140 : 90}px"></div>
     <div class="composer"><div class="wrap">${acts.length ? `<div class="actions">${acts.join('')}</div>` : ''}<div class="in"><textarea id="msgIn" rows="1" placeholder="${esc(issue ? 'How should this be handled?' : hint)}"></textarea><button class="btn pri" id="sendBtn" ${dis}>Send</button></div></div></div>`;
   const ta = $('msgIn');
@@ -308,6 +320,8 @@ async function tabChat(c, resume) {
   $('aSync')?.addEventListener('click', () => draftStoryClick(c));
   $('aNotes')?.addEventListener('click', () => act(id, () => wf.sendNotes(id, 'story')));
   $('aONotes')?.addEventListener('click', () => act(id, () => wf.sendNotes(id, 'outline')));
+  $('chatStatus').onclick = (e) => { const b = e.target.closest('[data-st]'); if (!b) return; b.dataset.st === 'details' ? showDetails() : stopOrDismiss(); };
+  paintStatus();
   $('chatLog').onclick = async (e) => {
     const sid = +e.target.dataset.undoSnap; if (!sid) return;
     const newer = (await store.history(id)).filter((h) => h.id > sid).length;
