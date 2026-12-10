@@ -1,7 +1,7 @@
 // The story workflow: ideas → brief → outline → draft → checks → read → revise/sync.
 import * as store from './store.js';
 import { P, context, parseOutline, sectionPath, planOf, ISSUE_SCHEMA, humanizePrompt, EDITS_SCHEMA, fileLabel } from './prompts.js';
-import { runAgent, complete, findUnique, PATH_RE, shrinks, words } from './agent.js';
+import { runAgent, complete, findUnique, PATH_RE, PLAN_FILES, PROSE_FILES, shrinks, words } from './agent.js';
 import { chat, parseJSONLoose } from './llm.js';
 import * as db from './db.js';
 
@@ -219,7 +219,7 @@ export async function syncDraft(storyId) {
 const noteScope = (n) => (['outline.md', 'characters.md'].includes(n.file) ? 'outline' : 'story');
 export async function sendNotes(storyId, scope = 'story') {
   if (!(await store.notes(storyId)).some((n) => noteScope(n) === scope)) throw new Error('No notes to send.');
-  await store.saveJob({ storyId, type: 'notes', scope, then: scope === 'story' ? 'checks' : null });
+  await store.saveJob({ storyId, type: 'notes', scope, then: scope === 'story' ? 'humanize' : null });
   return runJob(storyId);
 }
 
@@ -304,21 +304,71 @@ async function jobSync(settings, job, signal) {
 async function jobNotes(settings, job, signal) {
   const { storyId } = job;
   const scope = job.scope || 'story';
-  const c = await load(storyId);
+  if (scope === 'outline') return jobOutlineNotes(settings, job, signal);
+  // Story notes follow the same order as any update: plan first, then prose.
+  let c = await load(storyId);
   const notes = (await store.notes(storyId)).filter((n) => noteScope(n) === scope);
-  if (!notes.length) return;
-  const outline = scope === 'outline';
-  const model = store.stepModel(settings, c.story, outline ? 'outline' : 'notes');
-  status(storyId, `Working through ${notes.length} ${outline ? 'outline ' : ''}note${notes.length > 1 ? 's' : ''}…`, { busy: true });
+  if (!notes.length && !job.phase) return;
+  const model = store.stepModel(settings, c.story, 'notes');
   const list = notes.map((n, i) => `${i + 1}. In ${n.file}, on the passage "${n.quote}":\n   ${n.note}`).join('\n');
-  const change = store.beginChange(storyId, `${outline ? 'Outline' : 'Reader'} notes (${notes.length})`);
+  if (!job.phase) {
+    const shown = notes.map((n, i) => `${i + 1}. ${fileLabel(n.file, c.outline)}, on "${n.quote}":\n   ${n.note}`).join('\n');
+    await store.addChat(storyId, 'user', 'Reader notes:\n' + shown);
+    // The prose was last written from this plan; step 2 updates it to whatever the plan is after step 1.
+    job = { ...job, phase: 'plan', oldPlan: c.story.syncedOutline ?? c.plan, list, noteIds: notes.map((n) => n.id) };
+    await store.saveJob(job);
+  }
+  if (job.phase === 'plan') {
+    status(storyId, 'Checking whether the notes change the outline or characters…', { busy: true });
+    const change = store.beginChange(storyId, `Reader notes: outline (${job.noteIds.length})`);
+    let r;
+    try {
+      r = await runAgent({ settings, storyId, model, signal, change, temperature: settings.temps.editing, maxSteps: 20, allow: PLAN_FILES,
+        system: P.notesPlan() + '\n\nCurrent files:\n' + context({ notes: c.notes, brief: c.brief, characters: c.characters, outline: c.outline, story: c.storyText }),
+        messages: [{ role: 'user', content: 'My notes from reading:\n' + job.list }],
+        onEvent: (e) => status(storyId, toolStatus(e), { busy: true }) });
+    } finally { await report(storyId, await store.commitChange(change)); }
+    await store.addChat(storyId, 'assistant', r.final || 'No plan changes.');
+    job = { ...job, phase: 'prose' };
+    await store.saveJob(job);
+    c = await load(storyId);
+  }
+  if (job.phase === 'prose') {
+    const planChanged = (job.oldPlan || '').trim() !== c.plan;
+    status(storyId, 'Updating the prose…', { busy: true });
+    const change = store.beginChange(storyId, `Reader notes: prose (${job.noteIds.length})`);
+    let r;
+    try {
+      r = await runAgent({ settings, storyId, model, signal, change, temperature: settings.temps.editing, maxSteps: 30, allow: PROSE_FILES,
+        system: P.notesProse(planChanged) + '\n\nCurrent files:\n' + context({ notes: c.notes, brief: c.brief, characters: c.characters, outline: c.outline, story: c.storyText }),
+        messages: [{ role: 'user', content: 'My notes from reading:\n' + job.list + (planChanged ? `\n\nThe plan the prose was written from:\n<old_plan>\n${job.oldPlan}\n</old_plan>\n\nThe current plan:\n<new_plan>\n${c.plan}\n</new_plan>` : '') }],
+        onEvent: (e) => status(storyId, toolStatus(e), { busy: true }) });
+    } finally { await report(storyId, await store.commitChange(change)); }
+    await store.addChat(storyId, 'assistant', r.final || 'Notes addressed.');
+    const story = await store.getStory(storyId);
+    story.syncedOutline = (await load(storyId)).plan;
+    await store.saveStory(story);
+    for (const id of job.noteIds) await store.deleteNote(id);
+    await store.saveJob({ ...job, phase: 'done' });
+  }
+}
+
+async function jobOutlineNotes(settings, job, signal) {
+  const { storyId } = job;
+  const c = await load(storyId);
+  const notes = (await store.notes(storyId)).filter((n) => noteScope(n) === 'outline');
+  if (!notes.length) return;
+  const model = store.stepModel(settings, c.story, 'outline');
+  status(storyId, `Working through ${notes.length} outline note${notes.length > 1 ? 's' : ''}…`, { busy: true });
+  const list = notes.map((n, i) => `${i + 1}. In ${n.file}, on the passage "${n.quote}":\n   ${n.note}`).join('\n');
+  const change = store.beginChange(storyId, `Outline notes (${notes.length})`);
   try {
-    const r = await runAgent({ settings, storyId, model, signal, change, temperature: settings.temps.editing, maxSteps: 30,
-      system: (outline ? P.outlineNotes() : P.notes()) + '\n\nCurrent files:\n' + context({ notes: c.notes, brief: c.brief, characters: c.characters, outline: c.outline, story: outline ? null : c.storyText }),
-      messages: [{ role: 'user', content: `My notes on the ${outline ? 'outline' : 'story'}:\n` + list }],
+    const r = await runAgent({ settings, storyId, model, signal, change, temperature: settings.temps.editing, maxSteps: 30, allow: PLAN_FILES,
+      system: P.outlineNotes() + '\n\nCurrent files:\n' + context({ notes: c.notes, brief: c.brief, characters: c.characters, outline: c.outline }),
+      messages: [{ role: 'user', content: 'My notes on the outline:\n' + list }],
       onEvent: (e) => status(storyId, toolStatus(e), { busy: true }) });
     const shown = notes.map((n, i) => `${i + 1}. ${fileLabel(n.file, c.outline)}, on "${n.quote}":\n   ${n.note}`).join('\n');
-    await store.addChat(storyId, 'user', `${outline ? 'Outline' : 'Reader'} notes:\n` + shown);
+    await store.addChat(storyId, 'user', 'Outline notes:\n' + shown);
     await store.addChat(storyId, 'assistant', r.final || 'Notes addressed.');
   } finally { await report(storyId, await store.commitChange(change)); }
   for (const n of notes) await store.deleteNote(n.id);

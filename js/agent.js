@@ -3,6 +3,8 @@ import * as store from './store.js';
 import { chat, LLMError } from './llm.js';
 
 export const PATH_RE = /^(brief|characters|outline|notes)\.md$|^story\/\d{2,3}\.md$/;
+export const PLAN_FILES = /^(outline|characters)\.md$/;
+export const PROSE_FILES = /^story\/\d{2,3}\.md$/;
 
 export const TOOLS = [
   fn('list_files', 'List the story files with their word counts.', {}),
@@ -40,8 +42,11 @@ export function findUnique(text, needle) {
   return { error: 'text not found; read the file and copy the passage exactly' };
 }
 
-export async function execTool(storyId, name, args, change) {
+export async function execTool(storyId, name, args, change, allow = null) {
   const p = args?.path;
+  if (allow && ['write_file', 'edit_file', 'delete_file'].includes(name) && !allow.test(p || '')) {
+    return `ERROR: in this step you may only change ${allow === PLAN_FILES ? 'outline.md and characters.md' : 'the prose files (story/NN.md)'}.`;
+  }
   if (['read_file', 'write_file', 'edit_file', 'delete_file'].includes(name) && !PATH_RE.test(p || '')) {
     return `ERROR: invalid path "${p}". Allowed: brief.md, characters.md, outline.md, notes.md, story/NN.md`;
   }
@@ -84,7 +89,7 @@ export async function execTool(storyId, name, args, change) {
 }
 
 // Run the loop until the model stops calling tools. Returns the final reply text.
-export async function runAgent({ settings, storyId, model, system, messages, change, temperature = 0.5, maxSteps = 16, onEvent = () => {}, signal }) {
+export async function runAgent({ settings, storyId, model, system, messages, change, temperature = 0.5, maxSteps = 16, onEvent = () => {}, signal, allow = null }) {
   const convo = [{ role: 'system', content: system }, ...messages];
   for (let step = 0; step < maxSteps; step++) {
     const res = await chat(settings, model, { messages: convo, tools: TOOLS, tool_choice: 'auto', temperature }, { signal });
@@ -98,7 +103,7 @@ export async function runAgent({ settings, storyId, model, system, messages, cha
       try { args = JSON.parse(tc.function?.arguments || '{}'); } catch { out = 'ERROR: arguments were not valid JSON'; }
       if (!out) {
         onEvent({ type: 'tool', name: tc.function?.name, path: args.path });
-        out = await execTool(storyId, tc.function?.name, args, change);
+        out = await execTool(storyId, tc.function?.name, args, change, allow);
       }
       convo.push({ role: 'tool', tool_call_id: tc.id, content: out });
     }

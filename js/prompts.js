@@ -112,6 +112,17 @@ ${TOOLS_RULES}`,
 Phase: READER NOTES. The author read the story and left notes on specific passages. Address every note. A note may need changes beyond its passage; make those too.
 ${TOOLS_RULES}`,
 
+  notesPlan: () => `${B()}
+
+Phase: READER NOTES, step 1 of 2 (the plan). The author left notes on passages of the prose. Before anyone touches the prose, decide whether any note changes the plan: what happens, in what order, who is involved, what characters are like or know. If so, update outline.md and/or characters.md to reflect it, with targeted edits, keeping everything else as it is. A note that only concerns how a passage is written (wording, description, detail, pacing within a beat) does not change the plan; leave the plan alone for those. You can only change outline.md and characters.md in this step; the prose is updated in step 2.
+${TOOLS_RULES}
+If nothing in the plan needs to change, make no edits and reply "No plan changes."`,
+
+  notesProse: (planChanged) => `${B()}
+
+Phase: READER NOTES, step 2 of 2 (the prose). Address every note in the prose.${planChanged ? ' The plan (outline and/or characters) was updated in step 1: bring the prose in line with the current plan as well, including knock-on effects in later parts, following the consequences through to the end of the story.' : ''} A note may need changes beyond its passage; make those too. Leave parts that nothing affects as they are. You can only change the prose files in this step.
+${TOOLS_RULES}`,
+
   outlineNotes: () => `${B()}
 
 Phase: OUTLINE NOTES. The author left notes on specific passages of outline.md or characters.md. Address every note by editing those files, keeping their format and every detail the notes don't change. Do not touch prose files; the author syncs the draft separately.
