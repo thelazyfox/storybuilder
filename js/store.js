@@ -34,7 +34,7 @@ export const DEFAULT_SETTINGS = {
   lastExport: null,
 };
 
-export const STEP_NAMES = { ideas: 'Ideas', outline: 'Outline', draft: 'Draft', revise: 'Revise', sync: 'Sync draft', notes: 'Reader notes' };
+export const STEP_NAMES = { ideas: 'Ideas', outline: 'Outline', draft: 'Draft', revise: 'Revise', sync: 'Draft story (updating a draft)', notes: 'Reader notes' };
 
 let settingsCache = null;
 export async function getSettings() {

@@ -95,7 +95,7 @@ A reader view: clean typography, adjustable size and spacing, light, dark and se
 
 ### 6. Revise
 - Free-form instructions in chat edit the story directly.
-- Outline changes: editing the outline after a draft exists shows an **Out of sync** badge. Any number of outline rounds can happen first. **Sync draft** sends the diff from the synced outline to the current one plus the full story; the agent rewrites every section affected directly or through knock-on effects, then runs the check pipeline and moves the sync marker.
+- Outline changes: editing the outline after a draft exists shows an **Out of sync** badge. Any number of outline rounds can happen first. **Draft story** (always on the Outline tab; enabled only when the prose wasn't drafted from the current outline; also in Chat when needed) sends the diff from the synced outline to the current one plus the full story; the agent rewrites every section affected directly or through knock-on effects, then runs the check pipeline and moves the sync marker.
 
 ## Import from Venice chat
 

@@ -7,7 +7,7 @@ import { exportZip, importZip } from './backup.js';
 import { importVeniceChat } from './veniceimport.js';
 import { DEFAULT_SYSTEM_PROMPT } from './prompts.js';
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.2.1';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const view = $('view');
@@ -222,7 +222,7 @@ async function renderStory() {
 function jobLabel(j) {
   if (j.type === 'draft') return `drafting, ${j.i} of ${j.sections.length} sections done`;
   if (j.type === 'checks') return `checks, ${j.i} of ${j.passes.length} passes done`;
-  if (j.type === 'sync') return 'syncing the draft to the outline';
+  if (j.type === 'sync') return 'updating the draft to match the outline';
   if (j.type === 'notes') return j.scope === 'outline' ? 'applying outline notes' : 'applying reader notes';
   return j.type;
 }
@@ -248,7 +248,7 @@ async function tabChat(c, resume) {
     if (oNotes.length) acts.push(`<button class="btn sm" id="aONotes" ${dis}>Send ${oNotes.length} outline note${oNotes.length > 1 ? 's' : ''}</button>`);
   } else {
     if (oNotes.length) acts.push(`<button class="btn pri sm" id="aONotes" ${dis}>Send ${oNotes.length} outline note${oNotes.length > 1 ? 's' : ''}</button>`);
-    if (wf.outOfSync(c)) acts.push(`<button class="btn pri sm" id="aSync" ${dis}>Sync draft to outline</button>`);
+    if (wf.needsDraft(c)) acts.push(`<button class="btn pri sm" id="aSync" ${dis}>Draft story</button>`);
     if (notes.length) acts.push(`<button class="btn pri sm" id="aNotes" ${dis}>Send ${notes.length} story note${notes.length > 1 ? 's' : ''}</button>`);
     acts.push(`<button class="btn sm" id="aChecks" ${dis}>Run checks</button>`);
   }
@@ -278,8 +278,8 @@ async function tabChat(c, resume) {
   $('aLock')?.addEventListener('click', () => act(id, () => wf.lockIdea(id)));
   $('aRefs')?.addEventListener('click', () => refsSheet(c.story));
   $('aOutline')?.addEventListener('click', () => act(id, async () => { await wf.draftOutline(id); await titleFromOutline(id); }));
-  $('aDraft')?.addEventListener('click', () => act(id, () => wf.draftStory(id)));
-  $('aSync')?.addEventListener('click', () => act(id, () => wf.syncDraft(id)));
+  $('aDraft')?.addEventListener('click', () => draftStoryClick(c));
+  $('aSync')?.addEventListener('click', () => draftStoryClick(c));
   $('aNotes')?.addEventListener('click', () => act(id, () => wf.sendNotes(id, 'story')));
   $('aONotes')?.addEventListener('click', () => act(id, () => wf.sendNotes(id, 'outline')));
   $('aChecks')?.addEventListener('click', () => act(id, () => wf.runChecks(id)));
@@ -324,20 +324,32 @@ async function refsSheet(story) {
 async function tabOutline(c, resume) {
   const id = c.story.id;
   const sync = wf.outOfSync(c);
+  const need = wf.needsDraft(c);
   const busy = wf.isRunning(id);
   const notes = scoped(await store.notes(id), 'outline');
   view.innerHTML = `${resume}
-    ${sync ? `<div class="banner"><span><span class="badge warn">Out of sync</span> The outline changed since the draft was written.</span><button class="btn pri sm" id="oSync" ${busy ? 'disabled' : ''}>Sync draft</button></div>` : ''}
-    ${notes.length || (c.outline && !c.sections.length) ? `<div class="reader-bar">${notes.length ? `<button class="btn pri sm" id="oSend" ${busy ? 'disabled' : ''}>Send ${notes.length} note${notes.length > 1 ? 's' : ''}</button><button class="btn sm" id="oList">Notes</button>` : ''}${c.outline && !c.sections.length ? `<button class="btn ${notes.length ? '' : 'pri'} sm" id="oDraft" ${busy ? 'disabled' : ''}>Draft story</button>` : ''}</div>` : ''}
+    ${sync ? `<div class="banner"><span><span class="badge warn">Out of sync</span> The outline changed since the draft was written.</span></div>` : ''}
+    <div class="reader-bar">${notes.length ? `<button class="btn pri sm" id="oSend" ${busy ? 'disabled' : ''}>Send ${notes.length} note${notes.length > 1 ? 's' : ''}</button><button class="btn sm" id="oList">Notes</button>` : ''}<button class="btn ${need && !notes.length ? 'pri' : ''} sm" id="oDraft" ${busy || !need ? 'disabled' : ''}>Draft story</button></div>
+    ${c.outline && !need ? '<p class="muted" style="text-align:right;margin:-4px 0 8px">The draft matches this outline.</p>' : ''}
     <div class="card md" id="outlineDoc" data-file="outline.md">${c.outline ? md(c.outline) : '<p class="muted">No outline yet.</p>'}</div>
     <details class="card"><summary>Brief</summary><div class="md" style="margin-top:10px">${c.brief ? md(c.brief) : '<p class="muted">No brief yet. Lock an idea in Chat.</p>'}</div></details>
     <p class="muted">Select text in the outline to leave a note for the agent, or describe a change in Chat.</p>
     <button class="btn pri fab" id="noteFab" hidden>Note for agent</button>`;
-  $('oSync')?.addEventListener('click', () => act(id, () => wf.syncDraft(id)));
   $('oSend')?.addEventListener('click', () => act(id, () => wf.sendNotes(id, 'outline')));
   $('oList')?.addEventListener('click', () => notesSheet(id, 'outline'));
-  $('oDraft')?.addEventListener('click', async () => { if (await confirmSheet('Draft the story from this outline now?', 'Draft story')) act(id, () => wf.draftStory(id)); });
+  $('oDraft')?.addEventListener('click', () => draftStoryClick(c));
   if (c.outline) noteSelection(id, 'outline', $('outlineDoc'), '[data-file]');
+}
+
+// Draft story: writes the draft if there is none, otherwise updates it to match the outline.
+async function draftStoryClick(c) {
+  const id = c.story.id;
+  const fresh = await wf.load(id);
+  if (!fresh.sections.length) {
+    if (await confirmSheet('Draft the story from this outline now?', 'Draft story')) act(id, () => wf.draftStory(id));
+  } else if (await confirmSheet('Update the draft to match the current outline? Sections the change affects are rewritten; everything else stays word for word.', 'Draft story')) {
+    act(id, () => wf.syncDraft(id));
+  }
 }
 
 // Notes for the agent: select text, tap the button, write the note.

@@ -56,6 +56,12 @@ export function phaseOf(c) {
   if (!c.sections.length) return 'outline';
   return 'revise';
 }
+// Draft story is available when there's an outline and the prose wasn't drafted from it.
+export function needsDraft(c) {
+  if (!c.outline?.trim()) return false;
+  if (!c.sections.length) return true;
+  return c.story.syncedOutline == null || c.story.syncedOutline.trim() !== c.outline.trim();
+}
 export function outOfSync(c) {
   return !!(c.sections.length && c.story.syncedOutline != null && c.outline != null && c.story.syncedOutline.trim() !== c.outline.trim());
 }
@@ -230,12 +236,14 @@ async function jobSync(settings, job, signal) {
   const { storyId } = job;
   const c = await load(storyId);
   const model = store.stepModel(settings, c.story, 'sync');
-  status(storyId, 'Syncing the draft to the outline…', { busy: true });
-  const change = store.beginChange(storyId, 'Sync draft to outline');
+  status(storyId, 'Updating the draft to match the outline…', { busy: true });
+  const change = store.beginChange(storyId, 'Update draft to outline');
   try {
     const r = await runAgent({ settings, storyId, model, signal, change, temperature: settings.temps.editing, maxSteps: 30,
       system: P.sync() + '\n\nCurrent files:\n' + context({ notes: c.notes, brief: c.brief, story: c.storyText }),
-      messages: [{ role: 'user', content: `Outline the draft was written from:\n<old_outline>\n${c.story.syncedOutline || '(unknown)'}\n</old_outline>\n\nCurrent outline:\n<new_outline>\n${c.outline}\n</new_outline>\n\nUpdate the story to match the current outline.` }],
+      messages: [{ role: 'user', content: (c.story.syncedOutline && c.story.syncedOutline.trim() !== (c.outline || '').trim()
+        ? `Outline the draft was written from:\n<old_outline>\n${c.story.syncedOutline}\n</old_outline>\n\nCurrent outline:\n<new_outline>\n${c.outline}\n</new_outline>\n\n`
+        : `Current outline:\n<new_outline>\n${c.outline}\n</new_outline>\n\nThe outline hasn't changed since the last update, but check the story against it and fix any place where the prose doesn't follow it.\n\n`) + 'Update the story to match the current outline.' }],
       onEvent: (e) => status(storyId, toolStatus(e), { busy: true }) });
     await store.addChat(storyId, 'assistant', r.final || 'Draft synced to the outline.');
   } finally { await report(storyId, await store.commitChange(change)); }
