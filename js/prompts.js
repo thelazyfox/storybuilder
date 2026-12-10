@@ -92,6 +92,11 @@ ${TOOLS_RULES}`,
 Phase: READER NOTES. The author read the story and left notes on specific passages. Address every note. A note may need changes beyond its passage; make those too.
 ${TOOLS_RULES}`,
 
+  outlineNotes: () => `${B()}
+
+Phase: OUTLINE NOTES. The author left notes on specific passages of outline.md. Address every note by editing outline.md, keeping its format and every detail the notes don't change. Do not touch prose files; the author syncs the draft separately.
+${TOOLS_RULES}`,
+
   issue: () => `${B()}
 
 Phase: ISSUE. A check flagged an issue that needs the author's direction. Discuss it if the author asks questions; when they give direction, make the fix.

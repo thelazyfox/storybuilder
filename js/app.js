@@ -7,7 +7,7 @@ import { exportZip, importZip } from './backup.js';
 import { importVeniceChat } from './veniceimport.js';
 import { DEFAULT_SYSTEM_PROMPT } from './prompts.js';
 
-export const VERSION = '0.1.9';
+export const VERSION = '0.2.0';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const view = $('view');
@@ -223,7 +223,7 @@ function jobLabel(j) {
   if (j.type === 'draft') return `drafting, ${j.i} of ${j.sections.length} sections done`;
   if (j.type === 'checks') return `checks, ${j.i} of ${j.passes.length} passes done`;
   if (j.type === 'sync') return 'syncing the draft to the outline';
-  if (j.type === 'notes') return 'applying reader notes';
+  if (j.type === 'notes') return j.scope === 'outline' ? 'applying outline notes' : 'applying reader notes';
   return j.type;
 }
 
@@ -233,7 +233,8 @@ async function tabChat(c, resume) {
   const phase = wf.phaseOf(c);
   const log = await store.chatLog(id);
   const snapIds = new Set((await store.history(id)).map((h) => h.id));
-  const notes = await store.notes(id);
+  const allNotes = await store.notes(id);
+  const notes = scoped(allNotes, 'story'), oNotes = scoped(allNotes, 'outline');
   const issue = c.story.activeIssue ? (await store.issues(id)).find((i) => i.id === c.story.activeIssue) : null;
   const acts = [];
   const dis = busy ? 'disabled' : '';
@@ -244,9 +245,11 @@ async function tabChat(c, resume) {
     acts.push(`<button class="btn pri sm" id="aOutline" ${dis}>Draft outline</button>`);
   } else if (!c.sections.length) {
     acts.push(`<button class="btn pri sm" id="aDraft" ${dis}>Draft story</button>`);
+    if (oNotes.length) acts.push(`<button class="btn sm" id="aONotes" ${dis}>Send ${oNotes.length} outline note${oNotes.length > 1 ? 's' : ''}</button>`);
   } else {
+    if (oNotes.length) acts.push(`<button class="btn pri sm" id="aONotes" ${dis}>Send ${oNotes.length} outline note${oNotes.length > 1 ? 's' : ''}</button>`);
     if (wf.outOfSync(c)) acts.push(`<button class="btn pri sm" id="aSync" ${dis}>Sync draft to outline</button>`);
-    if (notes.length) acts.push(`<button class="btn pri sm" id="aNotes" ${dis}>Send ${notes.length} note${notes.length > 1 ? 's' : ''}</button>`);
+    if (notes.length) acts.push(`<button class="btn pri sm" id="aNotes" ${dis}>Send ${notes.length} story note${notes.length > 1 ? 's' : ''}</button>`);
     acts.push(`<button class="btn sm" id="aChecks" ${dis}>Run checks</button>`);
   }
   const hint = {
@@ -277,7 +280,8 @@ async function tabChat(c, resume) {
   $('aOutline')?.addEventListener('click', () => act(id, async () => { await wf.draftOutline(id); await titleFromOutline(id); }));
   $('aDraft')?.addEventListener('click', () => act(id, () => wf.draftStory(id)));
   $('aSync')?.addEventListener('click', () => act(id, () => wf.syncDraft(id)));
-  $('aNotes')?.addEventListener('click', () => act(id, () => wf.sendNotes(id)));
+  $('aNotes')?.addEventListener('click', () => act(id, () => wf.sendNotes(id, 'story')));
+  $('aONotes')?.addEventListener('click', () => act(id, () => wf.sendNotes(id, 'outline')));
   $('aChecks')?.addEventListener('click', () => act(id, () => wf.runChecks(id)));
   $('chatLog').onclick = async (e) => {
     const sid = +e.target.dataset.undoSnap; if (!sid) return;
@@ -318,14 +322,54 @@ async function refsSheet(story) {
 }
 
 async function tabOutline(c, resume) {
+  const id = c.story.id;
   const sync = wf.outOfSync(c);
-  const busy = wf.isRunning(c.story.id);
+  const busy = wf.isRunning(id);
+  const notes = scoped(await store.notes(id), 'outline');
   view.innerHTML = `${resume}
     ${sync ? `<div class="banner"><span><span class="badge warn">Out of sync</span> The outline changed since the draft was written.</span><button class="btn pri sm" id="oSync" ${busy ? 'disabled' : ''}>Sync draft</button></div>` : ''}
-    <div class="card md">${c.outline ? md(c.outline) : '<p class="muted">No outline yet.</p>'}</div>
+    ${notes.length || (c.outline && !c.sections.length) ? `<div class="reader-bar">${notes.length ? `<button class="btn pri sm" id="oSend" ${busy ? 'disabled' : ''}>Send ${notes.length} note${notes.length > 1 ? 's' : ''}</button><button class="btn sm" id="oList">Notes</button>` : ''}${c.outline && !c.sections.length ? `<button class="btn ${notes.length ? '' : 'pri'} sm" id="oDraft" ${busy ? 'disabled' : ''}>Draft story</button>` : ''}</div>` : ''}
+    <div class="card md" id="outlineDoc" data-file="outline.md">${c.outline ? md(c.outline) : '<p class="muted">No outline yet.</p>'}</div>
     <details class="card"><summary>Brief</summary><div class="md" style="margin-top:10px">${c.brief ? md(c.brief) : '<p class="muted">No brief yet. Lock an idea in Chat.</p>'}</div></details>
-    <p class="muted">To change the outline, describe the change in Chat.</p>`;
-  $('oSync')?.addEventListener('click', () => act(c.story.id, () => wf.syncDraft(c.story.id)));
+    <p class="muted">Select text in the outline to leave a note for the agent, or describe a change in Chat.</p>
+    <button class="btn pri fab" id="noteFab" hidden>Note for agent</button>`;
+  $('oSync')?.addEventListener('click', () => act(id, () => wf.syncDraft(id)));
+  $('oSend')?.addEventListener('click', () => act(id, () => wf.sendNotes(id, 'outline')));
+  $('oList')?.addEventListener('click', () => notesSheet(id, 'outline'));
+  $('oDraft')?.addEventListener('click', async () => { if (await confirmSheet('Draft the story from this outline now?', 'Draft story')) act(id, () => wf.draftStory(id)); });
+  if (c.outline) noteSelection(id, 'outline', $('outlineDoc'), '[data-file]');
+}
+
+// Notes for the agent: select text, tap the button, write the note.
+function scoped(notes, scope) { return notes.filter((n) => (n.file === 'outline.md' ? 'outline' : 'story') === scope); }
+function noteSelection(id, tab, container, fileSel) {
+  const fab = $('noteFab');
+  let sel = null;
+  document.onselectionchange = () => {
+    if (cur.tab !== tab) return;
+    const s = document.getSelection();
+    const text = s?.toString().trim();
+    const node = s?.anchorNode?.parentElement?.closest(fileSel);
+    if (text && node && container.contains(node)) { sel = { file: node.dataset.file, quote: text }; fab.hidden = false; }
+    else if (!$('sheetWrap').hidden) { /* keep selection while the sheet is open */ }
+    else fab.hidden = true;
+  };
+  fab.onclick = () => {
+    if (!sel) return;
+    const pick = sel;
+    sheet(`<h2>Note for agent</h2><blockquote class="muted" style="font-family:var(--serif)">${esc(pick.quote.length > 400 ? pick.quote.slice(0, 400) + '…' : pick.quote)}</blockquote>
+      <textarea id="noteIn" rows="4" placeholder="What should change here?"></textarea>
+      <div class="row" style="margin-top:10px"><button class="btn pri" id="noteSave">Add note</button><button class="btn" id="noteCancel">Cancel</button></div>`, (el) => {
+      el.querySelector('#noteIn').focus();
+      el.querySelector('#noteCancel').onclick = closeSheet;
+      el.querySelector('#noteSave').onclick = async () => {
+        const note = el.querySelector('#noteIn').value.trim(); if (!note) return;
+        await store.saveNote({ storyId: id, file: pick.file, quote: pick.quote, note, ts: Date.now() });
+        closeSheet(); document.getSelection()?.removeAllRanges(); fab.hidden = true;
+        toast('Note added.'); render();
+      };
+    });
+  };
 }
 
 // ---------- reader ----------
@@ -334,7 +378,7 @@ async function tabRead(c, resume) {
   const id = c.story.id;
   const pref = ls.get('reader', { size: 3, spacing: 1, theme: 'auto' });
   if (pref.theme !== 'auto') document.body.classList.add('r-' + pref.theme);
-  const notes = await store.notes(id);
+  const notes = scoped(await store.notes(id), 'story');
   const sections = c.sections.map((f) => {
     const paras = []; let first = true;
     for (const block of f.content.split(/\n\s*\n/)) {
@@ -358,35 +402,9 @@ async function tabRead(c, resume) {
   const onScroll = () => { if (cur.tab === 'read' && cur.storyId === id) ls.set(key, window.scrollY / Math.max(1, document.body.scrollHeight)); };
   window.onscroll = onScroll;
   $('rA').onclick = () => readerSettings(pref);
-  $('rSend')?.addEventListener('click', () => act(id, () => wf.sendNotes(id)));
-  $('rList')?.addEventListener('click', () => notesSheet(id));
-  const fab = $('noteFab');
-  let sel = null;
-  document.onselectionchange = () => {
-    if (cur.tab !== 'read') return;
-    const s = document.getSelection();
-    const text = s?.toString().trim();
-    const node = s?.anchorNode?.parentElement?.closest('section[data-file]');
-    if (text && node && $('reader')?.contains(node)) { sel = { file: node.dataset.file, quote: text }; fab.hidden = false; }
-    else if (!$('sheetWrap').hidden) { /* keep selection while sheet open */ }
-    else { fab.hidden = true; }
-  };
-  fab.onclick = () => {
-    if (!sel) return;
-    const pick = sel;
-    sheet(`<h2>Note for agent</h2><blockquote class="muted" style="font-family:var(--serif)">${esc(pick.quote.length > 400 ? pick.quote.slice(0, 400) + '…' : pick.quote)}</blockquote>
-      <textarea id="noteIn" rows="4" placeholder="What should change here?"></textarea>
-      <div class="row" style="margin-top:10px"><button class="btn pri" id="noteSave">Add note</button><button class="btn" id="noteCancel">Cancel</button></div>`, (el) => {
-      el.querySelector('#noteIn').focus();
-      el.querySelector('#noteCancel').onclick = closeSheet;
-      el.querySelector('#noteSave').onclick = async () => {
-        const note = el.querySelector('#noteIn').value.trim(); if (!note) return;
-        await store.saveNote({ storyId: id, file: pick.file, quote: pick.quote, note, ts: Date.now() });
-        closeSheet(); document.getSelection()?.removeAllRanges(); fab.hidden = true;
-        toast('Note added.'); render();
-      };
-    });
-  };
+  $('rSend')?.addEventListener('click', () => act(id, () => wf.sendNotes(id, 'story')));
+  $('rList')?.addEventListener('click', () => notesSheet(id, 'story'));
+  if ($('reader')) noteSelection(id, 'read', $('reader'), 'section[data-file]');
 }
 function readerSettings(pref) {
   const save = () => { ls.set('reader', pref); render(); };
@@ -404,10 +422,10 @@ function readerSettings(pref) {
     };
   });
 }
-async function notesSheet(id) {
-  const notes = await store.notes(id);
-  sheet(`<h2>Notes for the agent</h2>${notes.map((n) => `<div class="list-row"><div><div class="muted" style="font-family:var(--serif)">“${esc(n.quote.slice(0, 160))}${n.quote.length > 160 ? '…' : ''}”</div><div>${esc(n.note)}</div></div><button class="btn sm" data-del="${n.id}">Remove</button></div>`).join('') || '<p class="muted">No notes.</p>'}`, (el) => {
-    el.onclick = async (e) => { const d = e.target.dataset.del; if (d) { await store.deleteNote(+d); closeSheet(); render(); notesSheet(id); } };
+async function notesSheet(id, scope) {
+  const notes = scoped(await store.notes(id), scope);
+  sheet(`<h2>${scope === 'outline' ? 'Outline notes' : 'Story notes'} for the agent</h2>${notes.map((n) => `<div class="list-row"><div><div class="muted" style="font-family:var(--serif)">“${esc(n.quote.slice(0, 160))}${n.quote.length > 160 ? '…' : ''}”</div><div>${esc(n.note)}</div></div><button class="btn sm" data-del="${n.id}">Remove</button></div>`).join('') || '<p class="muted">No notes.</p>'}`, (el) => {
+    el.onclick = async (e) => { const d = e.target.dataset.del; if (d) { await store.deleteNote(+d); closeSheet(); render(); notesSheet(id, scope); } };
   });
 }
 
