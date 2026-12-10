@@ -59,11 +59,11 @@ The strongest tells in model-written fiction. Act on one sighting.
 **After:**
 > He didn't answer. He looked at her for a long moment, jaw working, and then he reached over and turned off the lamp.
 
-### 3. Stock images and phrases
+### 3. Stock images, overused
 
 **Watch for:** a breath she didn't know she was holding; the air was thick with tension; electricity crackled between them; time seemed to stop; a shiver ran down her spine; eyes sparkling with mischief; a smile that didn't reach his eyes; her heart hammered against her ribs; the weight of his words hung in the air; a dance as old as time; something primal; claimed her mouth; let out a breath; the ghost of a smile; a mix of X and Y (emotions)
 
-**Problem:** Models reuse the same few images for every story. Replace each with what this character, in this place, actually feels, sees or does.
+**Problem:** Models reuse the same few images in every story. Any of them is fine once in a while; the tell is the same image recurring, several stacked in one passage, or one standing in where the moment needed something specific. Leave an occasional one alone. When they pile up, keep the one that works best and replace the rest with what this character, in this place, actually feels, sees or does.
 
 **Before:**
 > She let out a breath she didn't know she was holding, a mix of relief and fear washing over her.
