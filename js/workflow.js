@@ -1,6 +1,6 @@
 // The story workflow: ideas → brief → outline → draft → checks → read → revise/sync.
 import * as store from './store.js';
-import { P, context, parseOutline, sectionPath, planOf, ISSUE_SCHEMA } from './prompts.js';
+import { P, context, parseOutline, sectionPath, planOf, ISSUE_SCHEMA, humanizePrompt, EDITS_SCHEMA } from './prompts.js';
 import { runAgent, complete, findUnique, PATH_RE, shrinks, words } from './agent.js';
 import { chat, parseJSONLoose } from './llm.js';
 import * as db from './db.js';
@@ -168,7 +168,7 @@ export async function draftStory(storyId) {
   const c = await load(storyId);
   const sections = parseOutline(c.outline);
   if (!sections.length) throw new Error('The outline has no "## " sections to draft.');
-  await store.saveJob({ storyId, type: 'draft', sections, i: 0, outline: c.plan, then: 'checks' });
+  await store.saveJob({ storyId, type: 'draft', sections, i: 0, outline: c.plan, then: 'humanize' });
   return runJob(storyId);
 }
 export async function runChecks(storyId) {
@@ -179,8 +179,13 @@ export async function runChecks(storyId) {
   await store.saveJob({ storyId, type: 'checks', passes, i: 0, fixed: 0, flagged: 0 });
   return runJob(storyId);
 }
+export async function runHumanizer(storyId) {
+  if (!(await store.sectionFiles(storyId)).length) throw new Error('There is no prose to humanize yet.');
+  await store.saveJob({ storyId, type: 'humanize', i: 0, fixed: 0, held: 0 });
+  return runJob(storyId);
+}
 export async function syncDraft(storyId) {
-  await store.saveJob({ storyId, type: 'sync', then: 'checks' });
+  await store.saveJob({ storyId, type: 'sync', then: 'humanize' });
   return runJob(storyId);
 }
 const noteScope = (n) => (['outline.md', 'characters.md'].includes(n.file) ? 'outline' : 'story');
@@ -199,7 +204,11 @@ export async function runJob(storyId) {
       else if (job.type === 'checks') await jobChecks(settings, job, signal);
       else if (job.type === 'sync') await jobSync(settings, job, signal);
       else if (job.type === 'notes') await jobNotes(settings, job, signal);
-      if (job.then === 'checks' && settings.checks.passes.length) {
+      else if (job.type === 'humanize') await jobHumanize(settings, job, signal);
+      if (job.then === 'humanize' && settings.humanizer.afterDraft) {
+        job = { storyId, type: 'humanize', i: 0, fixed: 0, held: 0, then: 'checks' };
+        await store.saveJob(job);
+      } else if ((job.then === 'checks' || job.then === 'humanize') && settings.checks.passes.length) {
         const passes = [];
         for (let r = 0; r < Math.max(1, settings.checks.repeats); r++) for (const p of settings.checks.passes) passes.push(p);
         job = { storyId, type: 'checks', passes, i: 0, fixed: 0, flagged: 0 };
@@ -283,6 +292,54 @@ async function jobNotes(settings, job, signal) {
     await store.addChat(storyId, 'assistant', r.final || 'Notes addressed.');
   } finally { await report(storyId, await store.commitChange(change)); }
   for (const n of notes) await store.deleteNote(n.id);
+}
+
+// ---------- humanizer ----------
+let skillText = null;
+async function humanizerSkill() {
+  if (skillText) return skillText;
+  const r = await fetch(new URL('../skills/humanizer/SKILL.md', import.meta.url));
+  if (!r.ok) throw new Error("Couldn't load the Humanizer skill.");
+  return (skillText = await r.text());
+}
+async function jobHumanize(settings, job, signal) {
+  const { storyId } = job;
+  const skill = await humanizerSkill();
+  const model = store.modelByKey(settings, settings.humanizer.model) || settings.models[0];
+  const files = await store.sectionFiles(storyId);
+  for (; job.i < files.length; job.i++) {
+    const path = files[job.i].path;
+    status(storyId, `Humanizer: part ${job.i + 1} of ${files.length} (${model.label})`, { busy: true, progress: [job.i, files.length] });
+    const c = await load(storyId);
+    const base = { messages: [{ role: 'system', content: humanizePrompt(skill, path) },
+      { role: 'user', content: context({ notes: c.notes, characters: c.characters, outline: c.outline, story: c.storyText }) + `\n\nEdit only ${path}.` }], temperature: settings.temps.editing };
+    let res;
+    try { res = await chat(settings, model, { ...base, response_format: { type: 'json_schema', json_schema: { name: 'edits', strict: true, schema: EDITS_SCHEMA } } }, { signal }); }
+    catch (e) { if (e.status !== 400) throw e; res = await chat(settings, model, { ...base, response_format: { type: 'json_object' } }, { signal }); }
+    await store.addUsage(storyId, model, res.usage);
+    const j = parseJSONLoose(res.choices[0].message?.content || '');
+    if (!Array.isArray(j?.edits)) throw new Error(`${model.label} returned humanizer edits that weren't valid JSON.`);
+    const change = store.beginChange(storyId, `Humanizer: ${path}`);
+    for (const ed of j.edits) {
+      if (!ed?.quote || ed.replacement == null || ed.quote === ed.replacement) continue;
+      const text = await store.readFile(storyId, path);
+      const hit = findUnique(text, ed.quote);
+      if (hit.error) continue; // stale or misquoted: skip quietly
+      const rec = { storyId, file: path, quote: ed.quote, type: 'humanizer', model: model.label, ts: Date.now(), fp: fingerprint(path, ed.quote) };
+      if (shrinks(ed.quote, ed.replacement, { minWords: 25, ratio: 0.75 })) {
+        await store.saveIssue({ ...rec, status: 'open', problem: `The Humanizer suggested a shorter version, so it was held for you. Suggested: "${ed.replacement}"` });
+        job.held++;
+        continue;
+      }
+      await store.writeFile(storyId, path, text.slice(0, hit.start) + ed.replacement + text.slice(hit.end), change);
+      await store.saveIssue({ ...rec, status: 'fixed', problem: 'Reworded to remove AI-writing patterns.', replacement: ed.replacement });
+      job.fixed++;
+    }
+    const snap = await store.commitChange(change);
+    if (snap) await report(storyId, snap);
+    await store.saveJob({ ...job, i: job.i + 1 });
+  }
+  await store.addChat(storyId, 'system', `Humanizer done: ${job.fixed} passage${job.fixed === 1 ? '' : 's'} reworded${job.held ? `, ${job.held} held for you (they would have cut text)` : ''}.`);
 }
 
 // ---------- lining up prose parts with outline sections ----------

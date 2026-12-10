@@ -7,7 +7,7 @@ import { exportZip, importZip } from './backup.js';
 import { importVeniceChat } from './veniceimport.js';
 import { DEFAULT_SYSTEM_PROMPT, parseOutline } from './prompts.js';
 
-export const VERSION = '0.2.5';
+export const VERSION = '0.2.6';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const view = $('view');
@@ -223,6 +223,7 @@ function jobLabel(j) {
   if (j.type === 'draft') return `drafting, ${j.i} of ${j.sections.length} sections done`;
   if (j.type === 'checks') return `checks, ${j.i} of ${j.passes.length} passes done`;
   if (j.type === 'sync') return 'updating the draft to match the outline';
+  if (j.type === 'humanize') return `humanizer, ${j.i} parts done`;
   if (j.type === 'notes') return j.scope === 'outline' ? 'applying outline notes' : 'applying reader notes';
   return j.type;
 }
@@ -505,12 +506,13 @@ async function tabIssues(c, resume, issues) {
     <div style="margin-top:6px">${esc(i.problem)}</div><blockquote>${esc(i.quote)}</blockquote>${i.replacement && i.status === 'fixed' ? `<div class="muted">Replaced with: <span style="font-family:var(--serif)">${esc(i.replacement)}</span></div>` : ''}
     ${btns ? `<div class="row" style="margin-top:8px">${btns}</div>` : ''}</div>`;
   view.innerHTML = `${resume}
-    <div class="actions"><button class="btn pri sm" id="iRun" ${busy || !c.sections.length ? 'disabled' : ''}>Run checks</button></div>
+    <div class="actions"><button class="btn pri sm" id="iRun" ${busy || !c.sections.length ? 'disabled' : ''}>Run checks</button><button class="btn sm" id="iHum" ${busy || !c.sections.length ? 'disabled' : ''}>Run humanizer</button></div>
     <h2>Open (${open.length})</h2>
     ${open.map((i) => item(i, `<button class="btn pri sm" data-disc="${i.id}">Discuss</button><button class="btn sm" data-fix="${i.id}">Resolved</button><button class="btn sm" data-ign="${i.id}">Ignore</button>`)).join('') || '<p class="muted">Nothing needs you.</p>'}
     <details class="card"><summary>Fixed automatically and resolved (${fixed.length})</summary><div style="margin-top:10px">${fixed.map((i) => item(i, '')).join('') || '<p class="muted">None yet.</p>'}</div></details>
     <details class="card"><summary>Ignored (${ignored.length})</summary><div style="margin-top:10px">${ignored.map((i) => item(i, `<button class="btn sm" data-reopen="${i.id}">Reopen</button>`)).join('') || '<p class="muted">None.</p>'}</div></details>`;
   $('iRun').onclick = () => act(id, () => wf.runChecks(id));
+  $('iHum').onclick = () => act(id, () => wf.runHumanizer(id));
   view.onclick = async (e) => {
     const d = e.target.dataset;
     if (d.disc) { await wf.openIssueChat(id, +d.disc); location.hash = `#/s/${id}/chat`; }
@@ -608,6 +610,11 @@ async function renderSettings(sub) {
     <label class="f">Repeat the list</label><input type="number" id="repeats" min="1" max="5" value="${s.checks.repeats}">
     <label class="f">Custom check instructions (for "Custom" passes)</label><textarea id="custom" rows="3">${esc(s.checks.custom)}</textarea>
 
+    <h2>Humanizer</h2>
+    <p class="muted">Rewords AI-writing patterns in the prose (the <a href="https://github.com/blader/humanizer">Humanizer</a> skill), as targeted edits. Your system prompt takes priority, so it never condenses; edits that would cut text are held for you in Issues.</p>
+    <label class="chk-row"><input type="checkbox" id="humAfter" ${s.humanizer.afterDraft ? 'checked' : ''}> Run automatically after Draft story, before checks</label>
+    <label class="f">Humanizer model</label><select id="humModel">${modelOptions(s, s.humanizer.model)}</select>
+
     <h2>Writing</h2>
     <label class="f">Temperature for drafting and ideas</label><input type="number" id="tW" step="0.1" min="0" max="2" value="${s.temps.writing}">
     <label class="f">Temperature for edits</label><input type="number" id="tE" step="0.1" min="0" max="2" value="${s.temps.editing}">
@@ -651,6 +658,8 @@ async function renderSettings(sub) {
   num('tW', (v) => (s.temps.writing = v)); num('tE', (v) => (s.temps.editing = v)); num('tC', (v) => (s.temps.checks = v));
   num('hist', (v) => (s.historyTurns = Math.max(2, Math.round(v))));
   num('maxOut', (v) => (s.maxOutputTokens = Math.max(4000, Math.round(v))));
+  $('humAfter').onchange = async () => { s.humanizer.afterDraft = $('humAfter').checked; await save(); toast('Saved.'); };
+  $('humModel').onchange = async () => { s.humanizer.model = $('humModel').value; await save(); toast('Saved.'); };
   $('custom').onchange = async () => { s.checks.custom = $('custom').value; await save(); toast('Saved.'); };
   $('expAll2').onclick = exportAll;
   $('imp').onchange = async (e) => {

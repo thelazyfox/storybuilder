@@ -29,6 +29,7 @@ export const DEFAULT_SETTINGS = {
   },
   temps: { writing: 0.8, editing: 0.5, checks: 0.2 },
   systemPrompt: DEFAULT_SYSTEM_PROMPT,
+  humanizer: { afterDraft: true, model: 'venice:deepseek-v4-1-flash-1017-uncensored' },
   maxOutputTokens: 64000,
   historyTurns: 8,
   lastExport: null,
@@ -53,6 +54,7 @@ function mergeDefaults(s) {
     steps: { ...d.steps, ...(s.steps || {}) },
     checks: { ...d.checks, ...(s.checks || {}) },
     temps: { ...d.temps, ...(s.temps || {}) },
+    humanizer: { ...d.humanizer, ...(s.humanizer || {}) },
   };
 }
 export async function saveSettings(s) {

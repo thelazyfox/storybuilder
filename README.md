@@ -17,3 +17,7 @@ Plain HTML, CSS and ES modules at the repo root, which GitHub Pages serves direc
 GitHub Pages publishes the root of `main` (Settings → Pages → Deploy from a branch → `main` / `(root)`). **Bump `VERSION` in `sw.js` on every change** so installed copies pick up the update.
 
 The deployed origin (`thelazyfox.github.io`) must not change: browser storage is tied to it. Data schema changes go through `MIGRATIONS` in `js/db.js`.
+
+## Third-party
+
+`skills/humanizer/` is the [Humanizer](https://github.com/blader/humanizer) skill by Siqi Chen (MIT, see its LICENSE), vendored at commit a32f244. Storybuilder applies it to story prose after drafting.

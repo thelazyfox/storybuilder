@@ -146,3 +146,4 @@ details.fold > summary .fold-meta { font-weight: 400; font-size: 13px; white-spa
 .reader h2.part span { display: block; font-size: 1.6em; font-weight: 300; color: var(--ink); margin-bottom: 2px; font-family: var(--serif); }
 .reader section.with-part + section.with-part::before { content: none; }
 .reader section:first-of-type h2.part { margin-top: 0.6em; }
+.chk-row { display: flex; gap: 10px; align-items: center; min-height: 44px; } .chk-row input { width: 20px; height: 20px; }

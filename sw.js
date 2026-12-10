@@ -1,9 +1,9 @@
 // App-shell cache. Bump VERSION on every deploy so clients pick up the update.
-const VERSION = 'sb-0.2.5';
+const VERSION = 'sb-0.2.6';
 const SHELL = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
   'js/app.js', 'js/db.js', 'js/store.js', 'js/llm.js', 'js/agent.js', 'js/prompts.js', 'js/workflow.js', 'js/modelcheck.js', 'js/backup.js', 'js/veniceimport.js',
-  'vendor/jszip.min.js', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png',
+  'vendor/jszip.min.js', 'skills/humanizer/SKILL.md', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png',
 ];
 
 self.addEventListener('install', (e) => {

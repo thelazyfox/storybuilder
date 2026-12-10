@@ -77,6 +77,9 @@ Chat to explore story ideas. Inputs: the author's prompt and optionally one or m
 ### 3. Draft
 **Draft story**, one tap: writes each section to `story/NN.md` in sequence, one request per section, each with the outline, brief, notes and everything drafted so far. Then runs the check pipeline automatically. Sets the sync marker.
 
+### 3b. Humanizer
+After **Draft story** (a new draft or an update) and before checks, the [Humanizer](https://github.com/blader/humanizer) skill runs over each part as targeted edits (exact passage → rewrite) applied by the app. The author's system prompt overrides the skill: no condensing, keep detail and explicitness; edits that would cut text are held in Open issues. Each applied edit is logged as a fixed issue and shows in the change report. On by default with its own model setting; **Run humanizer** on the Issues tab runs it by hand.
+
 ### 4. Checks
 A **pipeline** is a list of passes. Each pass has a check type (structural, continuity, or custom prompt) and a model; the pipeline repeats N times. One tap runs it all.
 
