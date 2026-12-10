@@ -7,7 +7,7 @@ import { exportZip, importZip } from './backup.js';
 import { importVeniceChat } from './veniceimport.js';
 import { DEFAULT_SYSTEM_PROMPT, parseOutline, outlineSections, fileLabel } from './prompts.js';
 
-export const VERSION = '0.4.0';
+export const VERSION = '0.4.1';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const view = $('view');
@@ -578,8 +578,8 @@ async function tabIssues(c, resume, issues) {
   const fixed = issues.filter((i) => i.status === 'fixed').reverse();
   const ignored = issues.filter((i) => i.status === 'ignored');
   const busy = wf.isRunning(id);
-  const item = (i, btns) => `<div class="card issue"><div class="row" style="justify-content:space-between"><span class="badge">${esc(i.type)}</span><span class="muted">${esc(fileLabel(i.file, c.outline))} · ${esc(i.model)}</span></div>
-    <div style="margin-top:6px">${esc(i.problem)}</div><blockquote>${esc(i.quote)}</blockquote>${i.replacement && i.status === 'fixed' ? `<div class="muted">Replaced with: <span style="font-family:var(--serif)">${esc(i.replacement)}</span></div>` : ''}
+  const item = (i, btns) => `<div class="card issue"><div class="row" style="justify-content:space-between"><span class="badge">${esc(i.type)}</span><span class="muted">${esc(i.file ? fileLabel(i.file, c.outline) : 'Whole story')} · ${esc(i.model)}</span></div>
+    <div style="margin-top:6px">${esc(i.problem)}</div>${i.quote ? `<blockquote>${esc(i.quote)}</blockquote>` : ''}${i.replacement && i.status === 'fixed' ? `<div class="muted">Replaced with: <span style="font-family:var(--serif)">${esc(i.replacement)}</span></div>` : ''}
     ${btns ? `<div class="row" style="margin-top:8px">${btns}</div>` : ''}</div>`;
   view.innerHTML = `${resume}
     <div class="actions"><button class="btn pri sm" id="iRun" ${busy || !c.sections.length ? 'disabled' : ''}>Run checks</button><button class="btn sm" id="iHum" ${busy || !c.sections.length ? 'disabled' : ''}>Run humanizer</button></div>

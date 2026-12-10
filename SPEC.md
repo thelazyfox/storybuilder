@@ -83,8 +83,9 @@ On demand only: **Run humanizer** on the Issues tab. A fiction adaptation of the
 ### 4. Checks
 A **pipeline** is a list of passes. Each pass has a check type (structural, continuity, or custom prompt) and a model; the pipeline repeats N times. One tap runs it all.
 
-Each pass:
-1. Sends the full story, outline and brief; asks for issues as strict JSON (`file`, `quote`, `problem`, `fix_type: auto | needs_author`).
+Each pass runs in two steps:
+1. **Find**: one request with the full story, outline, characters and brief returns a short list of problems (the parts each involves, a sentence or two, `auto | needs_author`), with no quotes or rewrites, so problems spanning parts are still caught. Progress streams in the status bar.
+1b. **Fix**: one request per affected part (up to four at a time), with that part's text, the neighbouring parts' edges, the outline and characters, turns each problem into exact passages and replacements. Problems that point at no part go straight to Open issues. Each step saves progress, so an interruption loses at most the requests in flight.
 2. Applies `auto` issues immediately, each as its own snapshot group, logged as fixed.
 3. Adds `needs_author` issues to **Open issues**, deduplicated against existing open and ignored issues.
 

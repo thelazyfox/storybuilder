@@ -1,6 +1,6 @@
 // The story workflow: ideas → brief → outline → draft → checks → read → revise/sync.
 import * as store from './store.js';
-import { P, context, fileBlock, parseOutline, sectionPath, planOf, ISSUE_SCHEMA, humanizePrompt, EDITS_SCHEMA, fileLabel } from './prompts.js';
+import { P, context, fileBlock, parseOutline, sectionPath, planOf, ISSUE_SCHEMA, FIND_SCHEMA, FIX_SCHEMA, humanizePrompt, EDITS_SCHEMA, fileLabel } from './prompts.js';
 import { runAgent, complete, findUnique, PATH_RE, PLAN_FILES, PROSE_FILES, shrinks, words } from './agent.js';
 import { chat, parseJSONLoose } from './llm.js';
 import * as db from './db.js';
@@ -512,58 +512,110 @@ async function jobChecks(settings, job, signal) {
   for (; job.i < job.passes.length; job.i++) {
     const pass = job.passes[job.i];
     const model = store.modelByKey(settings, pass.model) || settings.models[0];
-    status(storyId, `Check ${job.i + 1} of ${job.passes.length}: ${pass.type} (${model.label})`, { busy: true, progress: [job.i, job.passes.length] });
-    const c = await load(storyId);
+    const label = `Check ${job.i + 1} of ${job.passes.length}: ${pass.type} (${model.label})`;
+    // Step 1, find: one whole-story request with a short answer.
+    if (job.stage !== 'fix') {
+      const c = await load(storyId);
+      const ignored = (await store.issues(storyId)).filter((i) => i.status === 'ignored');
+      let got = 0, thinking = false;
+      const t0 = Date.now();
+      const tick = () => status(storyId, `${label} · finding problems · ${Math.round((Date.now() - t0) / 1000)}s${got ? ` · ${Math.round(got / 4)} tokens` : thinking ? ' · thinking' : ''}`, { busy: true, progress: [job.i, job.passes.length] });
+      const timer = setInterval(tick, 1000); tick();
+      let j;
+      try {
+        j = await structured(settings, model, storyId, {
+          messages: [{ role: 'system', content: P.checkFind(pass.type, settings.checks.custom, ignored) },
+            { role: 'user', content: context({ notes: c.notes, brief: c.brief, characters: c.characters, outline: c.outline, story: c.storyText }) }],
+          temperature: settings.temps.checks }, 'problems', FIND_SCHEMA, signal, (t, th) => { got = t.length; thinking = !!th && !t; });
+      } finally { clearInterval(timer); }
+      const parts = new Set(c.sections.map((f) => +f.path.match(/\d+/)[0]));
+      const problems = (Array.isArray(j.problems) ? j.problems : []).filter((p) => p && p.problem)
+        .map((p) => ({ ...p, parts: (p.parts || []).filter((n) => parts.has(n)) }));
+      job = { ...job, stage: 'fix', problems, fixDone: [] };
+      await store.saveJob(job);
+    }
+    // Step 2, fix: one small request per affected part, several at a time.
     const existing = await store.issues(storyId);
-    const ignored = existing.filter((i) => i.status === 'ignored');
     const known = new Set(existing.map((i) => i.fp));
-    const found = await checkPass(settings, model, storyId, pass, c, ignored, signal);
-    const change = store.beginChange(storyId, `Check fixes: ${pass.type} (${model.label})`);
-    for (const it of found) {
-      if (!PATH_RE.test(it.file) || !/^story\//.test(it.file)) continue;
-      const fp = fingerprint(it.file, it.quote);
-      if (known.has(fp)) continue;
-      known.add(fp);
-      const rec = { storyId, file: it.file, quote: it.quote, problem: it.problem, type: pass.type, model: model.label, ts: Date.now(), fp };
-      if (it.fix_type === 'auto' && shrinks(it.quote, it.replacement, { minWords: 25, ratio: 0.6 })) {
-        it.fix_type = 'needs_author';
-        rec.problem += ' (The suggested fix would cut text, so it was held for you.)';
+    const record = async (rec, it, change) => {
+      if (known.has(rec.fp)) return;
+      known.add(rec.fp);
+      if (it.auto && it.replacement && shrinks(it.quote, it.replacement, { minWords: 25, ratio: 0.6 })) {
+        it.auto = false; rec.problem += ' (The suggested fix would cut text, so it was held for you.)';
       }
-      if (it.fix_type === 'auto' && it.replacement) {
-        const text = await store.readFile(storyId, it.file);
+      if (it.auto && it.replacement) {
+        const text = await store.readFile(storyId, rec.file);
         const hit = text != null ? findUnique(text, it.quote) : { error: 'missing file' };
         if (!hit.error) {
-          await store.writeFile(storyId, it.file, text.slice(0, hit.start) + it.replacement + text.slice(hit.end), change);
+          await store.writeFile(storyId, rec.file, text.slice(0, hit.start) + it.replacement + text.slice(hit.end), change);
           await store.saveIssue({ ...rec, status: 'fixed', replacement: it.replacement });
           job.fixed++;
-          continue;
+          return;
         }
-        rec.problem += ' (An automatic fix was suggested but couldn\'t be applied.)';
+        rec.problem += " (An automatic fix was suggested but couldn't be applied.)";
       }
       await store.saveIssue({ ...rec, status: 'open' });
       job.flagged++;
+    };
+    // Problems that point at no part (e.g. a missing beat) go straight to the author.
+    if (!job.fixDone.includes(0)) {
+      for (const p of job.problems.filter((x) => !x.parts.length)) {
+        await record({ storyId, file: '', quote: '', problem: p.problem, type: pass.type, model: model.label, ts: Date.now(), fp: 'problem|' + fingerprint('', p.problem) }, { auto: false }, null);
+      }
+      job.fixDone.push(0); await store.saveJob(job);
     }
-    await store.commitChange(change);
-    await store.saveJob({ ...job, i: job.i + 1 });
+    const byPart = new Map();
+    job.problems.forEach((p, idx) => p.parts.forEach((n) => { if (!byPart.has(n)) byPart.set(n, []); byPart.get(n).push({ ...p, idx: idx + 1 }); }));
+    const queue = [...byPart.keys()].filter((n) => !job.fixDone.includes(n)).sort((a, b) => a - b);
+    const total = byPart.size;
+    const tick = () => status(storyId, `${label} · fixing ${total - queue.length - 0} of ${total} part${total === 1 ? '' : 's'}`, { busy: true, progress: [job.i, job.passes.length] });
+    tick();
+    const fixPart = async (n) => {
+      const path = sectionPath(n);
+      const c = await load(storyId);
+      const text = await store.readFile(storyId, path);
+      if (text == null) return;
+      const prev = await store.readFile(storyId, sectionPath(n - 1)), next = await store.readFile(storyId, sectionPath(n + 1));
+      const edge = (t, end) => { const w = (t || '').trim().split(/\s+/); return end ? w.slice(-150).join(' ') : w.slice(0, 150).join(' '); };
+      const list = byPart.get(n).map((p) => `${p.idx}. [${p.fix_type}] ${p.problem}${p.parts.length > 1 ? ` (also involves parts ${p.parts.filter((x) => x !== n).join(', ')})` : ''}`).join('\n');
+      const j = await structured(settings, model, storyId, {
+        messages: [{ role: 'system', content: P.checkFix(pass.type, settings.checks.custom, path) },
+          { role: 'user', content: context({ notes: c.notes, characters: c.characters, outline: c.outline }) +
+            (prev ? `\n\n<previous_part_ending>\n…${edge(prev, true)}\n</previous_part_ending>` : '') +
+            `\n\n${fileBlock(path, text)}` +
+            (next ? `\n\n<next_part_opening>\n${edge(next, false)}…\n</next_part_opening>` : '') +
+            `\n\nProblems found in ${path}:\n${list}` }],
+        temperature: settings.temps.checks }, 'fixes', FIX_SCHEMA, signal);
+      const change = store.beginChange(storyId, `Check fixes: ${pass.type}, ${fileLabel(path, c.outline)}`);
+      for (const f of Array.isArray(j.fixes) ? j.fixes : []) {
+        const p = byPart.get(n).find((x) => x.idx === f.problem);
+        if (!p || !f.quote) continue;
+        await record({ storyId, file: path, quote: f.quote, problem: p.problem, type: pass.type, model: model.label, ts: Date.now(), fp: fingerprint(path, f.quote) },
+          { auto: p.fix_type === 'auto', quote: f.quote, replacement: f.replacement }, change);
+      }
+      const snap = await store.commitChange(change);
+      if (snap) await report(storyId, snap);
+      job.fixDone.push(n);
+      await store.saveJob(job);
+      tick();
+    };
+    await Promise.all(Array.from({ length: Math.min(4, queue.length) }, async () => { while (queue.length) await fixPart(queue.shift()); }));
+    job = { ...job, i: job.i + 1, stage: null, problems: null, fixDone: null };
+    await store.saveJob(job);
+    job.i--; // the for-loop increments
   }
   await store.addChat(storyId, 'system', `Checks done: ${job.fixed} fixed automatically, ${job.flagged} need you.`);
 }
 
-async function checkPass(settings, model, storyId, pass, c, ignored, signal) {
-  const system = P.check(pass.type, settings.checks.custom, ignored);
-  const messages = [{ role: 'system', content: system }, { role: 'user', content: context({ notes: c.notes, brief: c.brief, characters: c.characters, outline: c.outline, story: c.storyText }) }];
-  const base = { messages, temperature: settings.temps.checks };
+// A JSON-structured request: strict schema where supported, plain JSON otherwise.
+async function structured(settings, model, storyId, body, key, schema, signal, onDelta) {
   let res;
-  try {
-    res = await chat(settings, model, { ...base, response_format: { type: 'json_schema', json_schema: { name: 'issues', strict: true, schema: ISSUE_SCHEMA } } }, { signal });
-  } catch (e) {
-    if (e.status !== 400) throw e;
-    res = await chat(settings, model, { ...base, response_format: { type: 'json_object' } }, { signal });
-  }
+  try { res = await chat(settings, model, { ...body, response_format: { type: 'json_schema', json_schema: { name: key, strict: true, schema } } }, { signal, onDelta }); }
+  catch (e) { if (e.status !== 400) throw e; res = await chat(settings, model, { ...body, response_format: { type: 'json_object' } }, { signal, onDelta }); }
   await store.addUsage(storyId, model, res.usage);
   const j = parseJSONLoose(res.choices[0].message?.content || '');
-  if (!j) throw new Error(`${model.label} returned a check report that wasn't valid JSON${res.choices[0].finish_reason === 'length' ? ' (it was cut off)' : ''}.`);
-  return Array.isArray(j.issues) ? j.issues.filter((i) => i && i.file && i.quote && i.problem) : [];
+  if (!j || !Array.isArray(j[key])) throw new Error(`${model.label} returned a check result that wasn't valid JSON${res.choices[0].finish_reason === 'length' ? ' (it was cut off)' : ''}.`);
+  return j;
 }
 
 export async function setIssue(issueId, statusVal) {
