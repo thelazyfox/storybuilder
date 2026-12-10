@@ -7,7 +7,7 @@ import { exportZip, importZip } from './backup.js';
 import { importVeniceChat } from './veniceimport.js';
 import { DEFAULT_SYSTEM_PROMPT } from './prompts.js';
 
-export const VERSION = '0.1.8';
+export const VERSION = '0.1.9';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const view = $('view');
@@ -529,6 +529,7 @@ async function renderSettings(sub) {
     <label class="f">Temperature for drafting and ideas</label><input type="number" id="tW" step="0.1" min="0" max="2" value="${s.temps.writing}">
     <label class="f">Temperature for edits</label><input type="number" id="tE" step="0.1" min="0" max="2" value="${s.temps.editing}">
     <label class="f">Temperature for checks</label><input type="number" id="tC" step="0.1" min="0" max="2" value="${s.temps.checks}">
+    <label class="f">Max output tokens per request (guards against runaway generation; includes thinking)</label><input type="number" id="maxOut" min="4000" step="1000" value="${s.maxOutputTokens}">
     <label class="f">Chat turns sent with each request</label><input type="number" id="hist" min="2" max="40" value="${s.historyTurns}">
 
     <h2>Backup</h2>
@@ -566,6 +567,7 @@ async function renderSettings(sub) {
   num('repeats', (v) => (s.checks.repeats = Math.max(1, Math.min(5, Math.round(v)))));
   num('tW', (v) => (s.temps.writing = v)); num('tE', (v) => (s.temps.editing = v)); num('tC', (v) => (s.temps.checks = v));
   num('hist', (v) => (s.historyTurns = Math.max(2, Math.round(v))));
+  num('maxOut', (v) => (s.maxOutputTokens = Math.max(4000, Math.round(v))));
   $('custom').onchange = async () => { s.checks.custom = $('custom').value; await save(); toast('Saved.'); };
   $('expAll2').onclick = exportAll;
   $('imp').onchange = async (e) => {

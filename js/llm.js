@@ -17,6 +17,8 @@ export async function chat(settings, model, body, { signal, onDelta } = {}) {
   const p = provider(settings, model);
   const full = { model: model.id, ...body };
   if (onDelta) { full.stream = true; full.stream_options = { include_usage: true }; }
+  // A high ceiling that guards against runaway generation without cutting off real work.
+  if (full.max_tokens == null && settings.maxOutputTokens) full.max_tokens = settings.maxOutputTokens;
   if (p.venice) full.venice_parameters = { include_venice_system_prompt: false, strip_thinking_response: true, ...(body.venice_parameters || {}) };
   let lastErr;
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -40,6 +42,8 @@ export async function chat(settings, model, body, { signal, onDelta } = {}) {
     if (r.ok && json?.choices) return tidy(json);
     const msg = json?.error?.message || json?.message || text.slice(0, 300) || `HTTP ${r.status}`;
     lastErr = new LLMError(`${p.name}: ${msg}`, r.status);
+    // Some models reject a ceiling above their own maximum: retry without it.
+    if (r.status === 400 && full.max_tokens != null && /max.?(completion.?)?tokens|output.?tokens/i.test(msg)) { delete full.max_tokens; continue; }
     // Retry rate limits and server errors; give up on client errors.
     if (r.status === 429 || r.status >= 500) { await sleep(2000 * (attempt + 1)); continue; }
     throw lastErr;
