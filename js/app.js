@@ -5,9 +5,9 @@ import { listModels } from './llm.js';
 import { checkModel } from './modelcheck.js';
 import { exportZip, importZip } from './backup.js';
 import { importVeniceChat } from './veniceimport.js';
-import { DEFAULT_SYSTEM_PROMPT } from './prompts.js';
+import { DEFAULT_SYSTEM_PROMPT, parseOutline } from './prompts.js';
 
-export const VERSION = '0.2.4';
+export const VERSION = '0.2.5';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const view = $('view');
@@ -326,7 +326,7 @@ async function tabOutline(c, resume) {
   const busy = wf.isRunning(id);
   const notes = scoped(await store.notes(id), 'outline');
   const secWords = Object.fromEntries(c.sections.map((f) => [+f.path.match(/\d+/)[0], f.content.trim() ? f.content.trim().split(/\s+/).length : 0]));
-  view.innerHTML = `${resume}
+  view.innerHTML = `${resume}${alignBanner(c)}
     ${sync ? `<div class="banner"><span><span class="badge warn">Out of sync</span> The outline changed since the draft was written.</span></div>` : ''}
     <div class="reader-bar">${notes.length ? `<button class="btn pri sm" id="oSend" ${busy ? 'disabled' : ''}>Send ${notes.length} note${notes.length > 1 ? 's' : ''}</button><button class="btn sm" id="oList">Notes</button>` : ''}<button class="btn ${need && !notes.length ? 'pri' : ''} sm" id="oDraft" ${busy || !need ? 'disabled' : ''}>Draft story</button></div>
     ${c.outline && !need ? '<p class="muted" style="text-align:right;margin:-4px 0 8px">The draft matches this outline.</p>' : ''}
@@ -341,7 +341,7 @@ async function tabOutline(c, resume) {
   $('oSend')?.addEventListener('click', () => act(id, () => wf.sendNotes(id, 'outline')));
   $('oList')?.addEventListener('click', () => notesSheet(id, 'outline'));
   $('oDraft')?.addEventListener('click', () => draftStoryClick(c));
-  bindFolds(id);
+  bindFolds(id); bindAlign(c);
   if (c.outline || c.characters) noteSelection(id, 'outline', $('planDoc'), '[data-file]');
 }
 
@@ -373,6 +373,17 @@ function bindFolds(id) {
   const all = (open) => view.querySelectorAll('details.fold').forEach((d) => { d.open = open; save(d); });
   $('foldAll')?.addEventListener('click', () => all(false));
   $('openAll')?.addEventListener('click', () => all(true));
+}
+
+function alignBanner(c) {
+  if (!wf.partsMismatch(c)) return '';
+  const n = parseOutline(c.outline).length;
+  return `<div class="banner"><span><span class="badge warn">Parts don't match</span> The prose is in ${c.sections.length} part${c.sections.length > 1 ? 's' : ''} but the outline has ${n} sections.</span><button class="btn pri sm" data-align ${wf.isRunning(c.story.id) ? 'disabled' : ''}>Line up parts</button></div>`;
+}
+function bindAlign(c) {
+  view.querySelector('[data-align]')?.addEventListener('click', async () => {
+    if (await confirmSheet('Split the prose into one part per outline section? The agent only finds where each section starts; the text itself is not changed, and you can undo it from History.', 'Line up parts')) act(c.story.id, () => wf.alignParts(c.story.id));
+  });
 }
 
 // Draft story: writes the draft if there is none, otherwise updates it to match the outline.
@@ -425,16 +436,21 @@ async function tabRead(c, resume) {
   const pref = ls.get('reader', { size: 3, spacing: 1, theme: 'auto' });
   if (pref.theme !== 'auto') document.body.classList.add('r-' + pref.theme);
   const notes = scoped(await store.notes(id), 'story');
+  const titles = parseOutline(c.outline);
+  const showParts = pref.parts !== false;
   const sections = c.sections.map((f) => {
+    const n = +f.path.match(/\d+/)[0];
+    const t = titles[n - 1]?.title;
     const paras = []; let first = true;
     for (const block of f.content.split(/\n\s*\n/)) {
       const b = block.trim(); if (!b) continue;
       if (/^(\* \* \*|\*\*\*|---)$/.test(b)) { paras.push('<hr>'); first = true; continue; }
       paras.push(`<p class="${first ? 'first' : ''}">${inline(b.replace(/\n/g, ' '))}</p>`); first = false;
     }
-    return `<section data-file="${esc(f.path)}">${paras.join('')}</section>`;
+    const head = showParts ? `<h2 class="part"><span>${n}</span>${t ? esc(t) : ''}</h2>` : '';
+    return `<section data-file="${esc(f.path)}" class="${showParts ? 'with-part' : ''}">${head}${paras.join('')}</section>`;
   }).join('');
-  view.innerHTML = `${resume}
+  view.innerHTML = `${resume}${alignBanner(c)}
     <div class="reader-bar">
       ${notes.length ? `<button class="btn pri sm" id="rSend" ${wf.isRunning(id) ? 'disabled' : ''}>Send ${notes.length} note${notes.length > 1 ? 's' : ''}</button><button class="btn sm" id="rList">Notes</button>` : ''}
       <button class="btn sm" id="rA" aria-label="Text settings">Aa</button>
@@ -448,6 +464,7 @@ async function tabRead(c, resume) {
   const onScroll = () => { if (cur.tab === 'read' && cur.storyId === id) ls.set(key, window.scrollY / Math.max(1, document.body.scrollHeight)); };
   window.onscroll = onScroll;
   $('rA').onclick = () => readerSettings(pref);
+  bindAlign(c);
   $('rSend')?.addEventListener('click', () => act(id, () => wf.sendNotes(id, 'story')));
   $('rList')?.addEventListener('click', () => notesSheet(id, 'story'));
   if ($('reader')) noteSelection(id, 'read', $('reader'), 'section[data-file]');
@@ -457,6 +474,7 @@ function readerSettings(pref) {
   sheet(`<h2>Text</h2>
     <label class="f">Size</label><div class="row"><button class="btn" data-a="s-">A−</button><button class="btn" data-a="s+">A+</button></div>
     <label class="f">Line spacing</label><div class="row">${['Compact', 'Normal', 'Loose'].map((l, i) => `<button class="btn ${pref.spacing === i ? 'pri' : ''}" data-sp="${i}">${l}</button>`).join('')}</div>
+    <label class="f">Part titles</label><div class="row"><button class="btn ${pref.parts !== false ? 'pri' : ''}" data-pt="1">Show</button><button class="btn ${pref.parts === false ? 'pri' : ''}" data-pt="0">Hide</button></div>
     <label class="f">Theme</label><div class="row">${['auto', 'light', 'sepia', 'dark'].map((t) => `<button class="btn ${pref.theme === t ? 'pri' : ''}" data-th="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div>`, (el) => {
     el.onclick = (e) => {
       const b = e.target.closest('button'); if (!b) return;
@@ -464,6 +482,7 @@ function readerSettings(pref) {
       if (b.dataset.a === 's+') pref.size = Math.min(RS.sizes.length - 1, pref.size + 1);
       if (b.dataset.sp) pref.spacing = +b.dataset.sp;
       if (b.dataset.th) pref.theme = b.dataset.th;
+      if (b.dataset.pt) pref.parts = b.dataset.pt === '1';
       save(); readerSettings(pref);
     };
   });

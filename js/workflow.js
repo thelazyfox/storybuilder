@@ -285,6 +285,70 @@ async function jobNotes(settings, job, signal) {
   for (const n of notes) await store.deleteNote(n.id);
 }
 
+// ---------- lining up prose parts with outline sections ----------
+// The model only says where each outline section's prose begins; the app cuts the
+// existing prose at those points, so the text itself never changes.
+export function partsMismatch(c) {
+  const n = parseOutline(c.outline).length;
+  return !!(n && c.sections.length && n !== c.sections.length);
+}
+const ALIGN_SCHEMA = { type: 'object', additionalProperties: false, required: ['parts'], properties: { parts: { type: 'array', items: {
+  type: 'object', additionalProperties: false, required: ['section', 'start'], properties: { section: { type: 'integer' }, start: { type: 'string' } } } } } };
+
+export async function alignParts(storyId) {
+  const settings = await store.getSettings();
+  return guard(storyId, async (signal) => {
+    const c = await load(storyId);
+    const secs = parseOutline(c.outline);
+    if (!secs.length) throw new Error('The outline has no "## N." sections to line up with.');
+    const prose = c.sections.map((f) => f.content.trim()).join('\n\n');
+    const model = store.stepModel(settings, c.story, 'outline');
+    status(storyId, `Finding where each of the ${secs.length} outline sections starts in the prose…`, { busy: true });
+    const system = `You are lining up a story's prose with its outline. The outline has ${secs.length} sections. For each section, give the first 8 to 12 words of the prose where that section begins, copied exactly from the prose, character for character. Sections must start in order. Section 1 starts at the very beginning of the prose. If a section has no prose at all, use an empty string for its start. Reply only with JSON: {"parts":[{"section":1,"start":"..."}, ...]}`;
+    const user = `<outline>\n${c.outline}\n</outline>\n\n<prose>\n${prose}\n</prose>`;
+    const base = { messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0 };
+    let res;
+    try { res = await chat(settings, model, { ...base, response_format: { type: 'json_schema', json_schema: { name: 'parts', strict: true, schema: ALIGN_SCHEMA } } }, { signal }); }
+    catch (e) { if (e.status !== 400) throw e; res = await chat(settings, model, { ...base, response_format: { type: 'json_object' } }, { signal }); }
+    await store.addUsage(storyId, model, res.usage);
+    const j = parseJSONLoose(res.choices[0].message?.content || '');
+    if (!Array.isArray(j?.parts)) throw new Error(`${model.label} didn't return usable section starts.`);
+    const starts = secs.map((s) => (j.parts.find((p) => p.section === s.n)?.start || '').trim());
+    // Locate each start in order, then cut.
+    const cuts = [0];
+    let from = 0;
+    for (let i = 1; i < starts.length; i++) {
+      if (!starts[i]) { cuts.push(null); continue; }
+      const hit = findFrom(prose, starts[i], from);
+      if (hit < 0) throw new Error(`Couldn't find where section ${i + 1} ("${secs[i].title}") begins. Nothing was changed.`);
+      cuts.push(hit); from = hit;
+    }
+    const parts = [];
+    for (let i = 0; i < secs.length; i++) {
+      if (cuts[i] == null) { parts.push(''); continue; }
+      let next = prose.length;
+      for (let k = i + 1; k < cuts.length; k++) if (cuts[k] != null) { next = cuts[k]; break; }
+      parts.push(prose.slice(cuts[i], next).trim());
+    }
+    const norm = (t) => t.replace(/\s+/g, ' ').trim();
+    if (norm(parts.filter(Boolean).join(' ')) !== norm(prose)) throw new Error('The split would have changed the text, so nothing was changed.');
+    const change = store.beginChange(storyId, 'Line up parts with the outline');
+    for (const f of c.sections) await store.deleteFile(storyId, f.path, change);
+    for (let i = 0; i < parts.length; i++) await store.writeFile(storyId, sectionPath(i + 1), parts[i] ? parts[i] + '\n' : '', change);
+    const snap = await store.commitChange(change);
+    const empty = parts.map((p, i) => (p ? null : i + 1)).filter(Boolean);
+    await store.addChat(storyId, 'system', `Lined up the prose with the outline's ${secs.length} sections. The text itself is unchanged.` + (empty.length ? ` Section${empty.length > 1 ? 's' : ''} ${empty.join(', ')} had no prose.` : ''));
+    await report(storyId, snap);
+  });
+}
+function findFrom(text, phrase, from) {
+  const pat = phrase.trim().split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/["“”]/g, '["“”]').replace(/['‘’]/g, "['‘’]").replace(/[-–—]/g, '[-–—]')).join('\\s+');
+  const re = new RegExp(pat, 'g');
+  re.lastIndex = from;
+  const m = re.exec(text);
+  return m ? m.index : -1;
+}
+
 // ---------- checks ----------
 export function fingerprint(file, quote) {
   return file + '|' + (quote || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 120);

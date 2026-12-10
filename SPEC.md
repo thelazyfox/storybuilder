@@ -90,9 +90,11 @@ Later passes see the text as already fixed by earlier passes.
 **Open issues** list: tapping an issue opens a chat turn with the issue and passage preloaded; the author gives instructions; resolving it marks it fixed. **Ignore** marks it ignored, and later passes don't raise it again.
 
 ### 5. Read
-A reader view: clean typography, adjustable size and spacing, light, dark and sepia themes, remembered reading position, subtle section breaks, no file names.
+A reader view with part headings that mirror the outline (number and section title at the start of each part; can be hidden under Aa), clean typography, adjustable size and spacing, light, dark and sepia themes, remembered reading position, subtle section breaks, no file names.
 
 **Note for agent**: long-press to select a passage, add a note. Notes collect while reading. **Send notes** submits them all as one revision request, each tied to its passage, then runs the check pipeline.
+
+**Parts stay mirrored with the outline**: one prose file per outline section. If the counts differ (e.g. an import), the Read and Outline tabs show **Line up parts**: the model only identifies where each section's prose begins, and the app splits the existing prose at those points, verifying the text is unchanged. Undoable.
 
 ### 6. Revise
 - Free-form instructions in chat edit the story directly.

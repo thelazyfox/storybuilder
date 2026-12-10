@@ -142,3 +142,7 @@ details.fold[open] > summary::before { transform: rotate(90deg); }
 details.fold > summary .fold-name { flex: 1; }
 details.fold > summary .fold-meta { font-weight: 400; font-size: 13px; white-space: nowrap; }
 .fold-body { padding: 0 0 10px 22px; }
+.reader h2.part { font-family: system-ui, sans-serif; font-size: 0.72em; font-weight: 600; color: var(--mute); text-align: center; margin: 2.2em 0 1.2em; line-height: 1.4; }
+.reader h2.part span { display: block; font-size: 1.6em; font-weight: 300; color: var(--ink); margin-bottom: 2px; font-family: var(--serif); }
+.reader section.with-part + section.with-part::before { content: none; }
+.reader section:first-of-type h2.part { margin-top: 0.6em; }
