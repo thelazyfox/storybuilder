@@ -105,7 +105,7 @@ A reader view with part headings that mirror the outline (number and section tit
 
 ## Import from Venice chat
 
-Import an exported Venice chat (the .txt export; JSON chat exports also work) as a new story. The importer searches the file for the conversation rather than assuming one exact format. A model (the Outline step's model) identifies the title, brief, latest outline, standing style instructions, and which assistant messages hold the final accepted prose for each section, with the exact first and last words of each. The app copies that prose verbatim into `story/NN.md`; the model never rewrites it. Sections whose boundaries can't be matched use the whole message and are flagged.
+Import an exported Venice chat (the .txt export; JSON chat exports also work) as a new story. The importer searches the file for the conversation rather than assuming one exact format. A model (the Outline step's model) identifies the title, brief, latest outline, standing style instructions, and which assistant messages hold the final accepted prose for each section, with the exact first and last words of each. The app copies that prose verbatim into `story/NN.md`; the model never rewrites it. Sections whose boundaries can't be matched use the whole message and are flagged. The imported outline is then normalized to `## N. Title` headings (beats untouched), and if the prose parts still don't match the outline's sections, the import runs **Line up parts** automatically.
 
 ## Backup
 

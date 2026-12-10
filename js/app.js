@@ -7,7 +7,7 @@ import { exportZip, importZip } from './backup.js';
 import { importVeniceChat } from './veniceimport.js';
 import { DEFAULT_SYSTEM_PROMPT, parseOutline, outlineSections, fileLabel } from './prompts.js';
 
-export const VERSION = '0.3.4';
+export const VERSION = '0.3.5';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const view = $('view');
@@ -155,7 +155,7 @@ async function renderLibrary() {
   paintImport();
 }
 // ---------- Venice import (runs in the background; navigation doesn't stop it) ----------
-const IMPORT_STEPS = { read: 'Read the file', find: 'Find the conversation', model: 'Pick out the outline and prose', create: 'Create the story' };
+const IMPORT_STEPS = { read: 'Read the file', find: 'Find the conversation', model: 'Pick out the outline and prose', create: 'Create the story', align: 'Line up parts with the outline' };
 let imp = null; // { name, steps: {id: {state, detail}}, error, storyId, done }
 async function startImport(file) {
   if (imp && !imp.done) return toast('An import is already running.');
@@ -179,7 +179,7 @@ function paintImport() {
   const icon = { done: '✓', active: '<span class="spin"></span>', error: '✕' };
   el.innerHTML = `<div class="card import">
     <div class="row" style="justify-content:space-between"><h3>Importing ${esc(imp.name)}</h3>${imp.done ? '<button class="link" id="impClose">Close</button>' : ''}</div>
-    ${Object.entries(IMPORT_STEPS).map(([id, label]) => { const st = imp.steps[id]; return `<div class="step ${st?.state || 'todo'}"><span class="ic">${st ? icon[st.state] : '○'}</span><div><div>${label}</div>${st?.detail ? `<div class="muted">${esc(st.detail)}</div>` : ''}</div></div>`; }).join('')}
+    ${Object.entries(IMPORT_STEPS).filter(([id]) => id !== 'align' || imp.steps.align).map(([id, label]) => { const st = imp.steps[id]; return `<div class="step ${st?.state || 'todo'}"><span class="ic">${st ? icon[st.state] : '○'}</span><div><div>${label}</div>${st?.detail ? `<div class="muted">${esc(st.detail)}</div>` : ''}</div></div>`; }).join('')}
     ${imp.error ? `<p class="bad">${esc(imp.error)}</p>` : ''}
     ${imp.raw != null ? `<details><summary class="muted">What the model returned (${imp.raw.length.toLocaleString()} characters${imp.finish ? `, finish: ${esc(imp.finish)}` : ''})</summary><pre class="raw">${esc(imp.raw.slice(0, 4000))}${imp.raw.length > 4000 ? '\n…' : ''}</pre></details>` : ''}
     ${imp.storyId ? `<div class="row" style="margin-top:8px"><a class="btn pri" href="#/s/${esc(imp.storyId)}/read">Open “${esc(imp.title)}”</a></div>` : ''}

@@ -4,7 +4,8 @@
 // prose itself is copied verbatim, never rewritten.
 import * as store from './store.js';
 import { chat, parseJSONLoose } from './llm.js';
-import { sectionPath, parseOutline, planOf } from './prompts.js';
+import { sectionPath, parseOutline, planOf, normalizeOutline } from './prompts.js';
+import { partsMismatch, alignParts, load } from './workflow.js';
 
 const ROLE_KEYS = ['role', 'sender', 'author', 'from', 'speaker', 'type'];
 const TEXT_KEYS = ['content', 'text', 'message', 'body', 'parts', 'value'];
@@ -188,6 +189,7 @@ export async function importVeniceChat(file, onStep = () => {}) {
   onStep('model', 'done', `${out.segments.length} sections found in ${Math.round((Date.now() - t0) / 1000)}s`);
 
   onStep('create', 'active');
+  if (out.outline) out.outline = normalizeOutline(out.outline, out.title || fileTitle);
   const story = await store.createStory(out.title || fileTitle || 'Imported story');
   const change = store.beginChange(story.id, 'Import from Venice chat');
   let approx = 0;
@@ -211,9 +213,14 @@ export async function importVeniceChat(file, onStep = () => {}) {
   await store.addUsage(story.id, model, res.usage);
   const outlineCount = parseOutline(out.outline).length;
   await store.addChat(story.id, 'system', `Imported from a Venice chat: ${out.segments.length} sections from ${msgs.length} messages.` +
-    (outlineCount !== out.segments.length ? ` The outline has ${outlineCount} sections but ${out.segments.length} were imported; ask the agent to line them up before syncing.` : '') +
     (approx ? ` For ${approx} section${approx > 1 ? 's' : ''} the exact start or end couldn't be matched, so the whole message was used; check those in the reader.` : ''));
   onStep('create', 'done', `“${out.title || 'Imported story'}”${approx ? `, ${approx} section(s) used whole messages` : ''}`);
+  const c = await load(story.id);
+  if (partsMismatch(c)) {
+    onStep('align', 'active', `${c.sections.length} prose part(s), ${outlineCount} outline sections`);
+    try { await alignParts(story.id); onStep('align', 'done', `Split into ${outlineCount} parts; text unchanged`); }
+    catch (e) { onStep('align', 'error', `${e.message} You can retry with Line up parts.`); }
+  }
   return story;
 }
 

@@ -214,6 +214,24 @@ export function outlineSections(md) {
     return { n: k + 1, title: stripped || c.text, heading: c.text, line: c.i };
   });
 }
+// Rewrite an outline's section headings into the app's "## N. Title" form without
+// touching anything else: each section keeps its beats word for word.
+export function normalizeOutline(md, fallbackTitle) {
+  const secs = outlineSections(md);
+  if (!secs.length) return md;
+  const lines = String(md).split('\n');
+  const titleLine = lines.slice(0, secs[0].line).find((l) => /^#\s+/.test(l.trim()));
+  // Drop the title line and a bare "Outline" wrapper heading; keep everything else.
+  const pre = lines.slice(0, secs[0].line).filter((l) => l !== titleLine && !/^#{1,4}\s+outline\s*:?\s*$/i.test(l.trim()));
+  const out = [titleLine ? titleLine.trim() : `# ${fallbackTitle || 'Untitled'}`];
+  if (pre.join('').trim()) out.push(pre.join('\n').trim());
+  secs.forEach((sec, i) => {
+    const body = lines.slice(sec.line + 1, i + 1 < secs.length ? secs[i + 1].line : lines.length).join('\n').trim();
+    out.push(`## ${i + 1}. ${sec.title}` + (body ? '\n' + body : ''));
+  });
+  return out.join('\n\n') + '\n';
+}
+
 // Human names for files, for anything the author sees.
 export function fileLabel(path, outline) {
   if (path === 'outline.md') return 'Outline';
