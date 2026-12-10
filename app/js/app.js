@@ -6,7 +6,7 @@ import { checkModel } from './modelcheck.js';
 import { exportZip, importZip } from './backup.js';
 import { importVeniceChat } from './veniceimport.js';
 
-export const VERSION = '0.1.2';
+export const VERSION = '0.1.3';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const view = $('view');
@@ -202,6 +202,7 @@ async function tabChat(c, resume) {
   const busy = wf.isRunning(id);
   const phase = wf.phaseOf(c);
   const log = await store.chatLog(id);
+  const snapIds = new Set((await store.history(id)).map((h) => h.id));
   const notes = await store.notes(id);
   const issue = c.story.activeIssue ? (await store.issues(id)).find((i) => i.id === c.story.activeIssue) : null;
   const acts = [];
@@ -225,7 +226,7 @@ async function tabChat(c, resume) {
   }[phase];
   view.innerHTML = `${resume}
     ${issue ? `<div class="banner"><span><b>Discussing an issue:</b> ${esc(issue.problem)}</span><button class="btn sm" id="iDone">Mark resolved</button><button class="btn sm" id="iClose">Stop discussing</button></div>` : ''}
-    <div class="chat" id="chatLog">${log.length ? log.map((m) => m.role === 'assistant' ? `<div class="msg assistant">${md(m.content)}</div>` : `<div class="msg ${m.role}">${esc(m.content)}</div>`).join('') : `<div class="empty">${esc(hint)}</div>`}</div>
+    <div class="chat" id="chatLog">${log.length ? log.map((m) => m.role === 'assistant' ? `<div class="msg assistant">${md(m.content)}</div>` : m.role === 'report' ? reportHtml(m, snapIds) : `<div class="msg ${m.role}">${esc(m.content)}</div>`).join('') : `<div class="empty">${esc(hint)}</div>`}</div>
     <div class="chat-pad" style="height:${acts.length ? 140 : 90}px"></div>
     <div class="composer"><div class="wrap">${acts.length ? `<div class="actions">${acts.join('')}</div>` : ''}<div class="in"><textarea id="msgIn" rows="1" placeholder="${esc(issue ? 'How should this be handled?' : hint)}"></textarea><button class="btn pri" id="sendBtn" ${dis}>Send</button></div></div></div>`;
   const ta = $('msgIn');
@@ -248,8 +249,23 @@ async function tabChat(c, resume) {
   $('aSync')?.addEventListener('click', () => act(id, () => wf.syncDraft(id)));
   $('aNotes')?.addEventListener('click', () => act(id, () => wf.sendNotes(id)));
   $('aChecks')?.addEventListener('click', () => act(id, () => wf.runChecks(id)));
+  $('chatLog').onclick = async (e) => {
+    const sid = +e.target.dataset.undoSnap; if (!sid) return;
+    const newer = (await store.history(id)).filter((h) => h.id > sid).length;
+    if (!(await confirmSheet(newer ? `Undo this change? The ${newer} change${newer > 1 ? 's' : ''} made after it will be undone too.` : 'Undo this change?', 'Undo'))) return;
+    const n = await store.undoTo(id, sid); toast(`Undone (${n} change${n > 1 ? 's' : ''}).`); render();
+  };
   $('iDone')?.addEventListener('click', async () => { await wf.setIssue(issue.id, 'fixed'); render(); });
   $('iClose')?.addEventListener('click', async () => { await wf.closeIssueChat(id); render(); });
+}
+function reportHtml(m, snapIds) {
+  const fmt = (n) => n == null ? '—' : n.toLocaleString();
+  const rows = (m.rows || []).map((r) => {
+    const what = r.before == null ? `new, ${fmt(r.after)} words` : r.after == null ? `deleted (${fmt(r.before)} words)` : r.before === r.after ? `${fmt(r.after)} words` : `${fmt(r.before)} → ${fmt(r.after)} words`;
+    return `<div class="${r.shrank ? 'shrank' : ''}">${r.shrank ? '⚠ ' : ''}${esc(r.path)}: ${what}${r.shrank ? ` (−${Math.round((1 - r.after / r.before) * 100)}%)` : ''}</div>`;
+  }).join('');
+  const live = snapIds.has(m.snapshotId);
+  return `<div class="report">${rows}${live ? `<button class="link" data-undo-snap="${m.snapshotId}">Undo</button>` : '<span class="muted">Undone</span>'}</div>`;
 }
 async function titleFromOutline(id) {
   const story = await store.getStory(id);

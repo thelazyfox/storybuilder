@@ -9,7 +9,8 @@ A personal Android writing harness for short fiction. The author never edits tex
 1. **Files are the source of truth; chat is disposable.** Every model request rebuilds its context from stored files plus only the last few chat turns.
 2. **The author instructs, the agent edits.** No manual text editing anywhere in the app.
 3. **Every agent change is undoable.**
-4. **Long operations are one tap.** Drafting, check pipelines and outline syncs run end to end without further clicks.
+4. **No silent condensing.** The agent never shortens outline or prose on its own initiative; when told to remove something it removes exactly that. Nothing blocks cuts, since removal is often what the author asked for. Instead, after every agent action the chat shows a change report (each file changed, word count before and after) with large shrinkage flagged and a one-tap Undo. Automatic check fixes that would cut text are held for the author instead of applied.
+5. **Long operations are one tap.** Drafting, check pipelines and outline syncs run end to end without further clicks.
 
 ## Platform and delivery
 

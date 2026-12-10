@@ -17,6 +17,13 @@ function fn(name, description, properties, required = []) {
 }
 function str() { return { type: 'string' }; }
 
+// Used to flag (not block) changes that shrink text a lot; see the change report.
+export const words = (t) => (String(t || '').trim() ? String(t).trim().split(/\s+/).length : 0);
+export function shrinks(before, after, { minWords = 40, ratio = 0.85 } = {}) {
+  const b = words(before), a = words(after);
+  return b >= minWords && a < b * ratio ? { before: b, after: a } : null;
+}
+
 // Locate `needle` in `text` exactly once. Falls back to matching that ignores
 // differences in whitespace and quote/dash styles, which models often get wrong.
 export function findUnique(text, needle) {
@@ -47,9 +54,10 @@ export async function execTool(storyId, name, args, change) {
       const c = await store.readFile(storyId, p);
       return c == null ? `ERROR: ${p} does not exist` : c;
     }
-    case 'write_file':
+    case 'write_file': {
       await store.writeFile(storyId, p, String(args.content ?? ''), change);
       return `OK: wrote ${p}`;
+    }
     case 'edit_file': {
       const c = await store.readFile(storyId, p);
       if (c == null) return `ERROR: ${p} does not exist`;

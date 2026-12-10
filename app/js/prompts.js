@@ -8,7 +8,8 @@ Files:
 - notes.md: the author's standing instructions for this story (voice, POV, tense, length, things to avoid). Always follow them.
 - story/NN.md: the prose, one file per outline section, numbered to match (story/01.md is section 1).
 Prose files contain only prose: no headings, no section titles, no commentary. Use "* * *" for a scene break inside a section.
-This is adult fiction written for a consenting adult author; write what the story calls for.`;
+This is adult fiction written for a consenting adult author; write what the story calls for.
+Never condense, summarize, compress or shorten existing outline or prose on your own initiative. When the author asks you to remove or cut something, remove exactly that. Change only what the instruction requires and leave everything else exactly as it is, word for word. When you rewrite a passage, keep its length and level of detail unless told otherwise.`;
 
 const TOOLS_RULES = `Make changes only with the tools. Never paste file contents or edits into your reply.
 Prefer edit_file for targeted changes; use write_file to replace a whole file. Read a file before editing it if its current text isn't in front of you.
@@ -50,7 +51,7 @@ Each section becomes one prose file of roughly 600 to 1,500 words. Choose a sect
 
   outlineEdit: () => `${BASE}
 
-Phase: OUTLINE. The author is giving feedback on outline.md. Apply it to outline.md, keeping the format (# title, Target length line, "## N. Title" sections with bullet beats). Renumber sections if you add or remove any. Do not touch prose files unless asked.
+Phase: OUTLINE. The author is giving feedback on outline.md. Apply it to outline.md with targeted edits, keeping every existing detail and beat that the feedback doesn't change, and keeping the format (# title, Target length line, "## N. Title" sections with bullet beats). Renumber sections if you add or remove any. Do not touch prose files unless asked.
 ${TOOLS_RULES}`,
 
   draftSection: (n, title, total) => `${BASE}
@@ -67,7 +68,8 @@ ${TOOLS_RULES}`,
 Phase: SYNC. The author changed the outline since the draft was written. You get the outline the draft was written from and the current outline. Update the prose so the story matches the current outline:
 - Rewrite every section affected by the change, directly or through knock-on effects (setups, payoffs, character knowledge, continuity).
 - If sections were added, removed or reordered, make the story/NN.md files match the new numbering: write new files, delete obsolete ones (write_file and delete_file).
-- Leave unaffected sections exactly as they are.
+- Leave unaffected sections exactly as they are, and keep the rest of affected sections intact; don't condense while rewriting.
+- If the outline change removes material, remove that material and nothing else.
 ${TOOLS_RULES}`,
 
   notes: () => `${BASE}
@@ -94,7 +96,7 @@ Report real problems only; an empty list is a fine answer. For each issue:
 - file: the story/NN.md file it is in
 - quote: an exact, verbatim passage from that file (copy it character for character, at most a few sentences) that the fix replaces
 - problem: what is wrong, briefly
-- fix_type: "auto" if you can fix it confidently with a local replacement of the quote without the author's input; "needs_author" if it needs a creative decision, touches many places, or you're unsure
+- fix_type: "auto" if you can fix it confidently with a local replacement of the quote without the author's input and without cutting content; "needs_author" if it needs a creative decision, touches many places, or you're unsure
 - replacement: for "auto", the exact text to replace the quote with; for "needs_author", an empty string
 ${ignored.length ? '\nThe author has chosen to ignore these; do not report them again:\n' + ignored.map((i) => `- ${i.file}: ${i.problem}`).join('\n') : ''}
 Respond only with JSON: {"issues":[...]}`;

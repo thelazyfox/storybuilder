@@ -130,7 +130,9 @@ export async function commitChange(change) {
     if (now !== before) real[p] = before;
   }
   if (!Object.keys(real).length) return null;
-  return db.put('snapshots', { storyId: change.storyId, label: change.label, ts: change.ts, files: real });
+  const snap = { storyId: change.storyId, label: change.label, ts: change.ts, files: real };
+  snap.id = await db.put('snapshots', snap);
+  return snap;
 }
 export async function history(storyId) {
   return (await db.byStory('snapshots', storyId)).sort((a, b) => b.id - a.id);

@@ -78,6 +78,9 @@ h2:first-child { margin-top: 4px; }
 .msg.user { align-self: flex-end; background: var(--acc); color: var(--acc-ink); border-bottom-right-radius: 4px; white-space: pre-wrap; }
 .msg.assistant { align-self: flex-start; background: var(--panel); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
 .msg.assistant p { margin: 0 0 8px; } .msg.assistant p:last-child { margin: 0; }
+.report { align-self: stretch; font-size: 13px; color: var(--mute); border: 1px dashed var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.report .shrank { color: var(--warn); font-weight: 600; }
+.report .link { padding: 4px 0 0; font-size: 13px; }
 .msg.system { align-self: center; font-size: 13px; color: var(--mute); background: none; padding: 2px; text-align: center; }
 .composer { position: fixed; left: 0; right: 0; bottom: calc(58px + var(--bottom)); background: var(--bg); border-top: 1px solid var(--line); padding: 8px 10px; z-index: 4; }
 .composer .wrap { max-width: 760px; margin: 0 auto; }

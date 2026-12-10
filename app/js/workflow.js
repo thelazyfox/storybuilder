@@ -1,7 +1,7 @@
 // The story workflow: ideas → brief → outline → draft → checks → read → revise/sync.
 import * as store from './store.js';
 import { P, context, parseOutline, sectionPath, ISSUE_SCHEMA } from './prompts.js';
-import { runAgent, complete, findUnique, PATH_RE } from './agent.js';
+import { runAgent, complete, findUnique, PATH_RE, shrinks, words } from './agent.js';
 import { chat } from './llm.js';
 import * as db from './db.js';
 
@@ -86,11 +86,15 @@ export async function send(storyId, text) {
         context({ notes: c.notes, brief: c.brief, outline: c.outline, story: c.sections.length ? c.storyText : null });
       if (issue) system += `\n\nThe issue:\nFile: ${issue.file}\nPassage: "${issue.quote}"\nProblem: ${issue.problem}`;
       const change = store.beginChange(storyId, issue ? 'Issue: ' + issue.problem.slice(0, 60) : 'Chat: ' + text.slice(0, 60));
+      let snap;
       try {
         const r = await runAgent({ settings, storyId, model, system, messages: turns, change, signal, temperature: settings.temps.editing,
           onEvent: (e) => status(storyId, toolStatus(e), { busy: true }) });
         reply = r.final || 'Done.';
-      } finally { await store.commitChange(change); }
+      } finally { snap = await store.commitChange(change); }
+      await store.addChat(storyId, 'assistant', reply);
+      await report(storyId, snap);
+      return reply;
     }
     await store.addChat(storyId, 'assistant', reply);
     return reply;
@@ -225,7 +229,7 @@ async function jobSync(settings, job, signal) {
       messages: [{ role: 'user', content: `Outline the draft was written from:\n<old_outline>\n${c.story.syncedOutline || '(unknown)'}\n</old_outline>\n\nCurrent outline:\n<new_outline>\n${c.outline}\n</new_outline>\n\nUpdate the story to match the current outline.` }],
       onEvent: (e) => status(storyId, toolStatus(e), { busy: true }) });
     await store.addChat(storyId, 'assistant', r.final || 'Draft synced to the outline.');
-  } finally { await store.commitChange(change); }
+  } finally { await report(storyId, await store.commitChange(change)); }
   const story = await store.getStory(storyId);
   story.syncedOutline = c.outline;
   await store.saveStory(story);
@@ -247,7 +251,7 @@ async function jobNotes(settings, job, signal) {
       onEvent: (e) => status(storyId, toolStatus(e), { busy: true }) });
     await store.addChat(storyId, 'user', 'Reader notes:\n' + list);
     await store.addChat(storyId, 'assistant', r.final || 'Notes addressed.');
-  } finally { await store.commitChange(change); }
+  } finally { await report(storyId, await store.commitChange(change)); }
   for (const n of notes) await store.deleteNote(n.id);
 }
 
@@ -274,6 +278,10 @@ async function jobChecks(settings, job, signal) {
       if (known.has(fp)) continue;
       known.add(fp);
       const rec = { storyId, file: it.file, quote: it.quote, problem: it.problem, type: pass.type, model: model.label, ts: Date.now(), fp };
+      if (it.fix_type === 'auto' && shrinks(it.quote, it.replacement, { minWords: 25, ratio: 0.6 })) {
+        it.fix_type = 'needs_author';
+        rec.problem += ' (The suggested fix would cut text, so it was held for you.)';
+      }
       if (it.fix_type === 'auto' && it.replacement) {
         const text = await store.readFile(storyId, it.file);
         const hit = text != null ? findUnique(text, it.quote) : { error: 'missing file' };
@@ -330,6 +338,18 @@ export async function closeIssueChat(storyId) {
   const story = await store.getStory(storyId);
   story.activeIssue = null;
   await store.saveStory(story);
+}
+
+// A per-change report in the chat: which files changed and by how many words,
+// flagging large shrinkage so silent condensing is visible and one tap from undo.
+async function report(storyId, snap) {
+  if (!snap) return;
+  const rows = [];
+  for (const [path, before] of Object.entries(snap.files)) {
+    const now = await store.readFile(storyId, path);
+    rows.push({ path, before: before == null ? null : words(before), after: now == null ? null : words(now), shrank: !!shrinks(before, now, { minWords: 40, ratio: 0.85 }) });
+  }
+  await store.addChat(storyId, 'report', '', { rows, snapshotId: snap.id });
 }
 
 // ---------- helpers ----------
