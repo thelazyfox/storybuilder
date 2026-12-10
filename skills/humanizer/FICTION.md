@@ -99,11 +99,11 @@ The strongest tells in model-written fiction. Act on one sighting.
 
 ## C. Inflated words
 
-### 8. Overused AI words
+### 8. Overused words
 
-**Watch for:** delve, tapestry, testament, intricate, vibrant, palpable, visceral (as decoration), enigmatic, ethereal, kaleidoscope, symphony (figurative), dance (figurative), unspoken, undeniable, electric (figurative), primal, quietly, meticulous, pivotal, profound, resonate, a myriad of, in the grand scheme
+**Watch for:** the same distinctive word turning up again and again across the story, or several fancy words bunched in one passage. Models lean on a small set (testament, tapestry, delve, palpable, intricate, and the like), but any word can become a tic.
 
-**Problem:** Models use these far more than people do, especially in clusters. Replace each with the plain, specific word for what is there.
+**Problem:** Every one of these words is fine where it's the right word. The tell is repetition and clustering, not the word itself. Leave a word alone the first time; act when it keeps coming back or when several crowd one paragraph, and then vary or replace only the extra uses.
 
 ### 9. Shallow -ing riders
 
@@ -111,11 +111,11 @@ The strongest tells in model-written fiction. Act on one sighting.
 
 **Problem:** The rider tells the reader the significance of what was just shown. Cut the meaning-rider, or turn it into something concrete the character does or perceives.
 
-### 10. Inflated significance and sales language
+### 10. Inflated significance
 
-**Watch for:** breathtaking, stunning, nestled, in the heart of, a world of, an unforgettable, a night she would never forget, little did she know, marked the beginning of
+**Watch for:** narration that announces importance instead of showing it: a night she would never forget, little did she know, marked the beginning of, the moment that would change everything.
 
-**Problem:** Narration sells the scene instead of showing it. Describe the thing itself, in at least as much detail.
+**Problem:** Narration sells the scene instead of showing it. Describe the thing itself, in at least as much detail. Strong words like "stunning" are fine when a character means them; the tell is the narrator vouching for the scene.
 
 ## D. Leftovers
 
