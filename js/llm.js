@@ -17,7 +17,7 @@ export async function chat(settings, model, body, { signal, onDelta } = {}) {
   const p = provider(settings, model);
   const full = { model: model.id, ...body };
   if (onDelta) { full.stream = true; full.stream_options = { include_usage: true }; }
-  if (p.venice) full.venice_parameters = { include_venice_system_prompt: false, ...(body.venice_parameters || {}) };
+  if (p.venice) full.venice_parameters = { include_venice_system_prompt: false, strip_thinking_response: true, ...(body.venice_parameters || {}) };
   let lastErr;
   for (let attempt = 0; attempt < 3; attempt++) {
     let r;
@@ -37,7 +37,7 @@ export async function chat(settings, model, body, { signal, onDelta } = {}) {
     const text = await r.text();
     let json = null;
     try { json = JSON.parse(text); } catch { /* not json */ }
-    if (r.ok && json?.choices) return json;
+    if (r.ok && json?.choices) return tidy(json);
     const msg = json?.error?.message || json?.message || text.slice(0, 300) || `HTTP ${r.status}`;
     lastErr = new LLMError(`${p.name}: ${msg}`, r.status);
     // Retry rate limits and server errors; give up on client errors.
@@ -70,6 +70,7 @@ async function readStream(r, onDelta) {
       if (ch.finish_reason) finish = ch.finish_reason;
       const d = ch.delta || {};
       if (d.content) { content += d.content; onDelta(content); }
+      else if (d.reasoning_content || d.reasoning) onDelta(content, true);
       for (const tc of d.tool_calls || []) {
         const c = (calls[tc.index ?? 0] ||= { id: tc.id, type: 'function', function: { name: '', arguments: '' } });
         if (tc.id) c.id = tc.id;
@@ -80,7 +81,27 @@ async function readStream(r, onDelta) {
   }
   const message = { role: 'assistant', content: content || null };
   if (calls.length) message.tool_calls = calls.filter(Boolean);
-  return { choices: [{ message, finish_reason: finish }], usage };
+  return tidy({ choices: [{ message, finish_reason: finish }], usage });
+}
+
+// Reasoning models can put their thinking in the content inside <think> tags.
+export function stripThinking(s) {
+  if (!s) return s;
+  return s.replace(/<think>[\s\S]*?<\/think>\s*/gi, '').replace(/^\s*<think>[\s\S]*$/i, '').trim();
+}
+function tidy(res) {
+  const m = res.choices?.[0]?.message;
+  if (m?.content) m.content = stripThinking(m.content);
+  return res;
+}
+
+// Parse JSON that may be wrapped in fences or surrounded by stray text.
+export function parseJSONLoose(s) {
+  const t = stripThinking(String(s || '')).replace(/^```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '').trim();
+  try { return JSON.parse(t); } catch { /* fall through */ }
+  const a = t.indexOf('{'), b = t.lastIndexOf('}');
+  if (a >= 0 && b > a) { try { return JSON.parse(t.slice(a, b + 1)); } catch { /* fall through */ } }
+  return null;
 }
 
 export async function listModels(p) {

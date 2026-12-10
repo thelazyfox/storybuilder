@@ -131,3 +131,4 @@ table.kv { width: 100%; border-collapse: collapse; font-size: 14px; } table.kv t
 .import .spin, .statusbar .spin { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--acc); border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; }
 p.bad { color: var(--bad); }
 a.btn { display: inline-flex; align-items: center; text-decoration: none; }
+pre.raw { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; max-height: 40vh; overflow: auto; background: var(--bg); padding: 8px; border-radius: 8px; }

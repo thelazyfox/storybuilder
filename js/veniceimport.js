@@ -3,7 +3,7 @@
 // the final outline and which assistant messages hold the finished prose; the
 // prose itself is copied verbatim, never rewritten.
 import * as store from './store.js';
-import { chat } from './llm.js';
+import { chat, parseJSONLoose } from './llm.js';
 import { sectionPath, parseOutline } from './prompts.js';
 
 const ROLE_KEYS = ['role', 'sender', 'author', 'from', 'speaker', 'type'];
@@ -154,12 +154,12 @@ export async function importVeniceChat(file, onStep = () => {}) {
   const model = store.stepModel(settings, null, 'outline');
   const transcript = msgs.map((m, i) => `[#${i}] ${m.role.toUpperCase()}:\n${m.text}`).join('\n\n');
   const sys = PROMPT + (settings.systemPrompt?.trim() ? `\n\nThe author's standing instructions (follow them):\n${settings.systemPrompt.trim()}` : '');
-  const base = { messages: [{ role: 'system', content: sys }, { role: 'user', content: transcript }], temperature: 0.1, max_tokens: 12000 };
+  const base = { messages: [{ role: 'system', content: sys }, { role: 'user', content: transcript }], temperature: 0.1, max_tokens: 32000 };
   const t0 = Date.now();
-  let got = 0;
-  const tick = setInterval(() => onStep('model', 'active', progressText(model, t0, got)), 1000);
+  let got = 0, thinking = false;
+  const tick = setInterval(() => onStep('model', 'active', progressText(model, t0, got, thinking)), 1000);
   onStep('model', 'active', progressText(model, t0, 0));
-  const onDelta = (t) => { got = t.length; };
+  const onDelta = (t, isThinking) => { got = t.length; thinking = !!isThinking && !t; };
   let res;
   try {
     try {
@@ -170,9 +170,16 @@ export async function importVeniceChat(file, onStep = () => {}) {
     }
   } catch (e) { clearInterval(tick); onStep('model', 'error', e.message); throw e; }
   clearInterval(tick);
-  let out;
-  try { out = JSON.parse((res.choices[0].message?.content || '').replace(/^```(json)?\s*|```\s*$/g, '').trim()); }
-  catch { onStep('model', 'error', 'Unusable result'); throw new Error(`${model.label} didn't return a usable result. Try again or pick another Outline model.`); }
+  const answer = res.choices[0].message?.content || '';
+  const out = parseJSONLoose(answer);
+  if (!out) {
+    const cut = res.choices[0].finish_reason === 'length';
+    const why = !answer.trim() ? 'The model returned an empty answer.' : cut ? 'The answer was cut off before it finished.' : "The answer wasn't valid JSON.";
+    onStep('model', 'error', why);
+    const err = new Error(`${model.label}: ${why} Try again, or set a different Outline model in Settings.`);
+    err.raw = answer; err.finish = res.choices[0].finish_reason;
+    throw err;
+  }
   if (!Array.isArray(out.segments) || !out.segments.length) { onStep('model', 'error', 'No prose found'); throw new Error('No finished prose was found in that chat.'); }
   onStep('model', 'done', `${out.segments.length} sections found in ${Math.round((Date.now() - t0) / 1000)}s`);
 
@@ -205,7 +212,7 @@ export async function importVeniceChat(file, onStep = () => {}) {
   return story;
 }
 
-function progressText(model, t0, chars) {
+function progressText(model, t0, chars, thinking) {
   const sec = Math.round((Date.now() - t0) / 1000);
-  return `${model.label} · ${sec}s${chars ? ` · receiving (${Math.round(chars / 4).toLocaleString()} tokens)` : ' · reading the chat'}`;
+  return `${model.label} · ${sec}s · ${chars ? `receiving (${Math.round(chars / 4).toLocaleString()} tokens)` : thinking ? 'thinking' : 'reading the chat'}`;
 }

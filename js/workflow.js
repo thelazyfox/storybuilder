@@ -2,7 +2,7 @@
 import * as store from './store.js';
 import { P, context, parseOutline, sectionPath, ISSUE_SCHEMA } from './prompts.js';
 import { runAgent, complete, findUnique, PATH_RE, shrinks, words } from './agent.js';
-import { chat } from './llm.js';
+import { chat, parseJSONLoose } from './llm.js';
 import * as db from './db.js';
 
 // ---------- status events and per-story run state ----------
@@ -313,7 +313,7 @@ async function jobChecks(settings, job, signal) {
 async function checkPass(settings, model, storyId, pass, c, ignored, signal) {
   const system = P.check(pass.type, settings.checks.custom, ignored);
   const messages = [{ role: 'system', content: system }, { role: 'user', content: context({ notes: c.notes, brief: c.brief, outline: c.outline, story: c.storyText }) }];
-  const base = { messages, temperature: settings.temps.checks, max_tokens: 8000 };
+  const base = { messages, temperature: settings.temps.checks, max_tokens: 16000 };
   let res;
   try {
     res = await chat(settings, model, { ...base, response_format: { type: 'json_schema', json_schema: { name: 'issues', strict: true, schema: ISSUE_SCHEMA } } }, { signal });
@@ -322,11 +322,9 @@ async function checkPass(settings, model, storyId, pass, c, ignored, signal) {
     res = await chat(settings, model, { ...base, response_format: { type: 'json_object' } }, { signal });
   }
   await store.addUsage(storyId, model, res.usage);
-  const txt = stripFence(res.choices[0].message?.content || '');
-  try {
-    const j = JSON.parse(txt);
-    return Array.isArray(j.issues) ? j.issues.filter((i) => i && i.file && i.quote && i.problem) : [];
-  } catch { throw new Error(`${model.label} returned a check report that wasn't valid JSON.`); }
+  const j = parseJSONLoose(res.choices[0].message?.content || '');
+  if (!j) throw new Error(`${model.label} returned a check report that wasn't valid JSON${res.choices[0].finish_reason === 'length' ? ' (it was cut off)' : ''}.`);
+  return Array.isArray(j.issues) ? j.issues.filter((i) => i && i.file && i.quote && i.problem) : [];
 }
 
 export async function setIssue(issueId, statusVal) {

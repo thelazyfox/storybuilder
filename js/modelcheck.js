@@ -1,5 +1,5 @@
 // Quick tool-calling check run when a model is added. Uses an in-memory workspace.
-import { chat } from './llm.js';
+import { chat, parseJSONLoose } from './llm.js';
 import { TOOLS, findUnique } from './agent.js';
 import { ISSUE_SCHEMA } from './prompts.js';
 
@@ -69,7 +69,7 @@ export async function checkModel(settings, model, onStep = () => {}) {
       messages: [{ role: 'system', content: 'Report continuity issues as JSON {"issues":[...]} with file, quote, problem, fix_type ("auto"|"needs_author"), replacement.' },
         { role: 'user', content: Object.entries(SEED).map(([p, t]) => `<file path="${p}">\n${t}\n</file>`).join('\n') }],
       response_format: { type: 'json_schema', json_schema: { name: 'issues', strict: true, schema: ISSUE_SCHEMA } } });
-    const j = JSON.parse((r.choices[0].message?.content || '').replace(/^```(json)?|```$/g, '').trim());
+    const j = parseJSONLoose(r.choices[0].message?.content || '') || {};
     return { pass: Array.isArray(j.issues), detail: `${j.issues?.length ?? 0} issue(s)` };
   });
   const editOk = results.slice(0, 3).every((r) => r.pass);
