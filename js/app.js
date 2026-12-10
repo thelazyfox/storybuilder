@@ -7,7 +7,7 @@ import { exportZip, importZip } from './backup.js';
 import { importVeniceChat } from './veniceimport.js';
 import { DEFAULT_SYSTEM_PROMPT } from './prompts.js';
 
-export const VERSION = '0.2.2';
+export const VERSION = '0.2.3';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const view = $('view');
@@ -327,13 +327,15 @@ async function tabOutline(c, resume) {
   const need = wf.needsDraft(c);
   const busy = wf.isRunning(id);
   const notes = scoped(await store.notes(id), 'outline');
+  const secWords = Object.fromEntries(c.sections.map((f) => [+f.path.match(/\d+/)[0], f.content.trim() ? f.content.trim().split(/\s+/).length : 0]));
   view.innerHTML = `${resume}
     ${sync ? `<div class="banner"><span><span class="badge warn">Out of sync</span> The outline changed since the draft was written.</span></div>` : ''}
     <div class="reader-bar">${notes.length ? `<button class="btn pri sm" id="oSend" ${busy ? 'disabled' : ''}>Send ${notes.length} note${notes.length > 1 ? 's' : ''}</button><button class="btn sm" id="oList">Notes</button>` : ''}<button class="btn ${need && !notes.length ? 'pri' : ''} sm" id="oDraft" ${busy || !need ? 'disabled' : ''}>Draft story</button></div>
     ${c.outline && !need ? '<p class="muted" style="text-align:right;margin:-4px 0 8px">The draft matches this outline.</p>' : ''}
+    <div class="row" style="justify-content:flex-end;margin-bottom:6px"><button class="link" id="foldAll">Collapse all</button><button class="link" id="openAll">Expand all</button></div>
     <div id="planDoc">
-      <details class="card" ${ls.get('charsOpen', true) ? 'open' : ''} id="charsBox"><summary>Characters</summary><div class="md" style="margin-top:10px" data-file="characters.md">${c.characters?.trim() ? md(c.characters.replace(/^\s*#\s+[^\n]*\n/, '')) : '<p class="muted">No characters yet. They\'re drafted along with the outline, or ask for them in Chat.</p>'}</div></details>
-      <div class="card md" id="outlineDoc" data-file="outline.md">${c.outline ? md(c.outline) : '<p class="muted">No outline yet.</p>'}</div>
+      <div class="card" data-file="characters.md"><h3 class="fold-title">Characters</h3>${c.characters?.trim() ? foldDoc(c.characters, { id, file: 'characters.md' }) : '<p class="muted">No characters yet. They\'re drafted along with the outline, or ask for them in Chat.</p>'}</div>
+      <div class="card" data-file="outline.md">${c.outline ? foldDoc(c.outline, { id, file: 'outline.md', words: secWords }) : '<p class="muted">No outline yet.</p>'}</div>
     </div>
     <details class="card"><summary>Brief</summary><div class="md" style="margin-top:10px">${c.brief ? md(c.brief) : '<p class="muted">No brief yet. Lock an idea in Chat.</p>'}</div></details>
     <p class="muted">Select text in the characters or outline to leave a note for the agent, or describe a change in Chat.</p>
@@ -341,8 +343,38 @@ async function tabOutline(c, resume) {
   $('oSend')?.addEventListener('click', () => act(id, () => wf.sendNotes(id, 'outline')));
   $('oList')?.addEventListener('click', () => notesSheet(id, 'outline'));
   $('oDraft')?.addEventListener('click', () => draftStoryClick(c));
-  $('charsBox').ontoggle = () => ls.set('charsOpen', $('charsBox').open);
+  bindFolds(id);
   if (c.outline || c.characters) noteSelection(id, 'outline', $('planDoc'), '[data-file]');
+}
+
+// Outline and characters as foldable blocks: one per "## " heading, header always visible.
+// Fold state is remembered per story and file.
+function foldDoc(text, { id, file, words = {} }) {
+  const state = ls.get(`fold_${id}_${file}`, {});
+  const lines = String(text).split('\n');
+  const pre = [], blocks = [];
+  let cur = null;
+  for (const line of lines) {
+    const m = line.match(/^##\s+(.*)$/);
+    if (m) { cur = { title: m[1].trim(), body: [] }; blocks.push(cur); continue; }
+    if (/^#\s+/.test(line) && file === 'characters.md' && !cur) continue; // the "# Characters" heading
+    (cur ? cur.body : pre).push(line);
+  }
+  const head = pre.join('\n').trim() ? `<div class="md">${md(pre.join('\n'))}</div>` : '';
+  return head + blocks.map((b, i) => {
+    const n = (b.title.match(/^(\d+)[.):]/) || [])[1];
+    const w = file === 'outline.md' && n && words[+n] != null ? `<span class="muted fold-meta">${words[+n].toLocaleString()} words</span>` : '';
+    const open = state[i] ?? false;
+    const body = b.body.join('\n').trim();
+    return `<details class="fold" data-fold="${i}" data-file-key="${esc(file)}" ${open ? 'open' : ''}><summary><span class="fold-name">${inline(b.title)}</span>${w}</summary><div class="md fold-body">${body ? md(body) : '<p class="muted">Empty.</p>'}</div></details>`;
+  }).join('');
+}
+function bindFolds(id) {
+  const save = (d) => { const k = `fold_${id}_${d.dataset.fileKey}`; const st = ls.get(k, {}); st[d.dataset.fold] = d.open; ls.set(k, st); };
+  view.querySelectorAll('details.fold').forEach((d) => d.addEventListener('toggle', () => save(d)));
+  const all = (open) => view.querySelectorAll('details.fold').forEach((d) => { d.open = open; save(d); });
+  $('foldAll')?.addEventListener('click', () => all(false));
+  $('openAll')?.addEventListener('click', () => all(true));
 }
 
 // Draft story: writes the draft if there is none, otherwise updates it to match the outline.

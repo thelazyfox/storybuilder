@@ -132,3 +132,13 @@ table.kv { width: 100%; border-collapse: collapse; font-size: 14px; } table.kv t
 p.bad { color: var(--bad); }
 a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 pre.raw { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; max-height: 40vh; overflow: auto; background: var(--bg); padding: 8px; border-radius: 8px; }
+.fold-title { margin: 0 0 6px; font-size: 13px; text-transform: none; color: var(--mute); font-weight: 600; letter-spacing: 0; }
+details.fold { border-top: 1px solid var(--line); }
+details.fold:first-of-type { border-top: 0; }
+details.fold > summary { list-style: none; display: flex; align-items: baseline; gap: 10px; padding: 12px 0; cursor: pointer; font-weight: 600; font-size: 17px; }
+details.fold > summary::-webkit-details-marker { display: none; }
+details.fold > summary::before { content: "›"; display: inline-block; width: 12px; color: var(--mute); transition: transform 0.15s; flex: none; }
+details.fold[open] > summary::before { transform: rotate(90deg); }
+details.fold > summary .fold-name { flex: 1; }
+details.fold > summary .fold-meta { font-weight: 400; font-size: 13px; white-space: nowrap; }
+.fold-body { padding: 0 0 10px 22px; }

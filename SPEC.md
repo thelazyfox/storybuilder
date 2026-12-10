@@ -70,7 +70,7 @@ Plus non-file state:
 Chat to explore story ideas. Inputs: the author's prompt and optionally one or more reference stories. **Lock idea** asks the agent to write `brief.md` from the conversation.
 
 ### 2. Outline
-**Draft characters and outline** writes `characters.md`, then `outline.md`, from the brief. The Outline tab shows the characters above the outline; both take notes for the agent. Changes to either mark the draft out of sync. Each piece of feedback is a chat turn that edits `outline.md` in place. The outline view always shows the current file. Loop until satisfied.
+**Draft characters and outline** writes `characters.md`, then `outline.md`, from the brief. The Outline tab shows the characters above the outline, each character and each outline section as a foldable block (fold state remembered, Expand all / Collapse all, prose word count per section); both take notes for the agent. Changes to either mark the draft out of sync. Each piece of feedback is a chat turn that edits `outline.md` in place. The outline view always shows the current file. Loop until satisfied.
 
 **Outline notes**: select text in the outline, add a note; **Send notes** applies them all to `outline.md` in one agent pass. Outline notes never touch prose and never trigger drafting or syncing; those stay manual so the outline can go through several rounds first.
 
