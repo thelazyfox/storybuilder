@@ -196,7 +196,7 @@ export async function draftStory(storyId) {
   const c = await load(storyId);
   const sections = parseOutline(c.outline);
   if (!sections.length) throw new Error('The outline has no "## " sections to draft.');
-  await store.saveJob({ storyId, type: 'draft', sections, i: 0, outline: c.plan, then: 'humanize' });
+  await store.saveJob({ storyId, type: 'draft', sections, i: 0, outline: c.plan, then: 'checks' });
   return runJob(storyId);
 }
 export async function runChecks(storyId) {
@@ -213,13 +213,13 @@ export async function runHumanizer(storyId) {
   return runJob(storyId);
 }
 export async function syncDraft(storyId) {
-  await store.saveJob({ storyId, type: 'sync', then: 'humanize' });
+  await store.saveJob({ storyId, type: 'sync', then: 'checks' });
   return runJob(storyId);
 }
 const noteScope = (n) => (['outline.md', 'characters.md'].includes(n.file) ? 'outline' : 'story');
 export async function sendNotes(storyId, scope = 'story') {
   if (!(await store.notes(storyId)).some((n) => noteScope(n) === scope)) throw new Error('No notes to send.');
-  await store.saveJob({ storyId, type: 'notes', scope, then: scope === 'story' ? 'humanize' : null });
+  await store.saveJob({ storyId, type: 'notes', scope, then: scope === 'story' ? 'checks' : null });
   return runJob(storyId);
 }
 
@@ -234,10 +234,8 @@ export async function runJob(storyId) {
       else if (job.type === 'sync') await jobSync(settings, job, signal);
       else if (job.type === 'notes') await jobNotes(settings, job, signal);
       else if (job.type === 'humanize') await jobHumanize(settings, job, signal);
-      if (job.then === 'humanize' && settings.humanizer.afterDraft) {
-        job = { storyId, type: 'humanize', i: 0, fixed: 0, held: 0, then: 'checks' };
-        await store.saveJob(job);
-      } else if ((job.then === 'checks' || job.then === 'humanize') && settings.checks.passes.length) {
+      // Older saved jobs may still say 'humanize'; the humanizer only runs on demand now.
+      if ((job.then === 'checks' || job.then === 'humanize') && settings.checks.passes.length) {
         const passes = [];
         for (let r = 0; r < Math.max(1, settings.checks.repeats); r++) for (const p of settings.checks.passes) passes.push(p);
         job = { storyId, type: 'checks', passes, i: 0, fixed: 0, flagged: 0 };
