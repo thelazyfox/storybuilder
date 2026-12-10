@@ -1,6 +1,6 @@
 # Storybuilder — spec
 
-Status: draft for sign-off
+Status: approved; v0.1.0 implemented
 
 A personal Android writing harness for short fiction. The author never edits text directly: he gives instructions, and an AI agent edits files. The outline and the story live as stored files, not as chat history, so they never degrade as a conversation grows.
 
@@ -89,6 +89,10 @@ A reader view: clean typography, adjustable size and spacing, light, dark and se
 ### 6. Revise
 - Free-form instructions in chat edit the story directly.
 - Outline changes: editing the outline after a draft exists shows an **Out of sync** badge. Any number of outline rounds can happen first. **Sync draft** sends the diff from the synced outline to the current one plus the full story; the agent rewrites every section affected directly or through knock-on effects, then runs the check pipeline and moves the sync marker.
+
+## Import from Venice chat
+
+Import an exported Venice chat (JSON) as a new story. The importer searches the file for the conversation rather than assuming one exact format. A model (the Outline step's model) identifies the title, brief, latest outline, standing style instructions, and which assistant messages hold the final accepted prose for each section, with the exact first and last words of each. The app copies that prose verbatim into `story/NN.md`; the model never rewrites it. Sections whose boundaries can't be matched use the whole message and are flagged.
 
 ## Backup
 

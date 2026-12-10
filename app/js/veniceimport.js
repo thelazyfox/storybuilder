@@ -1,0 +1,160 @@
+// Import a story from an exported Venice chat (JSON). The file is searched for
+// the conversation rather than assuming one exact format. A model then picks out
+// the final outline and which assistant messages hold the finished prose; the
+// prose itself is copied verbatim, never rewritten.
+import * as store from './store.js';
+import { chat } from './llm.js';
+import { sectionPath } from './prompts.js';
+
+const ROLE_KEYS = ['role', 'sender', 'author', 'from', 'speaker', 'type'];
+const TEXT_KEYS = ['content', 'text', 'message', 'body', 'parts', 'value'];
+
+function roleOf(o) {
+  for (const k of ROLE_KEYS) {
+    let v = o[k];
+    if (v && typeof v === 'object') v = v.role || v.name;
+    if (typeof v !== 'string') continue;
+    v = v.toLowerCase();
+    if (/^(user|human|me|you|person)$/.test(v)) return 'user';
+    if (/^(assistant|ai|bot|model|venice|character|gpt|claude|system_ai)$/.test(v)) return 'assistant';
+  }
+  if (typeof o.isUser === 'boolean') return o.isUser ? 'user' : 'assistant';
+  if (typeof o.is_user === 'boolean') return o.is_user ? 'user' : 'assistant';
+  return null;
+}
+function textOf(o) {
+  for (const k of TEXT_KEYS) {
+    const v = o[k];
+    if (typeof v === 'string' && v.trim()) return v;
+    if (Array.isArray(v)) {
+      const t = v.map((p) => (typeof p === 'string' ? p : p?.text || p?.content || '')).filter(Boolean).join('\n');
+      if (t.trim()) return t;
+    }
+    if (v && typeof v === 'object' && typeof v.text === 'string') return v.text;
+  }
+  return null;
+}
+
+// Find the array that looks most like a conversation.
+export function extractMessages(json) {
+  let best = [];
+  const seen = new Set();
+  const walk = (node, depth) => {
+    if (!node || typeof node !== 'object' || depth > 12 || seen.has(node)) return;
+    seen.add(node);
+    if (Array.isArray(node)) {
+      const msgs = [];
+      for (const it of node) {
+        if (it && typeof it === 'object' && !Array.isArray(it)) {
+          const role = roleOf(it), text = textOf(it);
+          if (role && text) msgs.push({ role, text });
+        }
+      }
+      if (msgs.length > best.length) best = msgs;
+      node.forEach((n) => walk(n, depth + 1));
+    } else {
+      Object.values(node).forEach((n) => walk(n, depth + 1));
+    }
+  };
+  walk(json, 0);
+  return best;
+}
+function titleOf(json) {
+  for (const k of ['title', 'name', 'chatTitle', 'conversationTitle']) if (typeof json?.[k] === 'string' && json[k].trim()) return json[k].trim();
+  return null;
+}
+
+const SCHEMA = {
+  type: 'object', additionalProperties: false,
+  required: ['title', 'brief', 'outline', 'segments', 'notes'],
+  properties: {
+    title: { type: 'string' },
+    brief: { type: 'string' },
+    outline: { type: 'string' },
+    notes: { type: 'string' },
+    segments: {
+      type: 'array',
+      items: {
+        type: 'object', additionalProperties: false, required: ['message', 'start', 'end'],
+        properties: { message: { type: 'integer' }, start: { type: 'string' }, end: { type: 'string' } },
+      },
+    },
+  },
+};
+
+const PROMPT = `You are importing a story that an author developed in a chat with an AI. The transcript's messages are numbered [#N].
+Work out the final state of the story and reply with JSON:
+- title: the story's title (make one up from the content if none was given)
+- brief: brief.md, a short markdown summary of the settled idea: premise, main characters, setting, tone, point of view, length
+- outline: outline.md in exactly this format:
+  # <Title>
+  Target length: <words>
+  ## 1. <Section title>
+  - beats
+  ## 2. ...
+  Use the latest outline from the chat, updated for any changes the author asked for later. If there was no outline, write one from the prose. It must have exactly one "## N." section per segment below, in the same order.
+- segments: the finished prose, in reading order, one entry per section. For each: message = the [#N] number of the assistant message holding the final accepted version of that section's prose; start = the first 6 to 10 words of that prose, copied exactly; end = the last 6 to 10 words, copied exactly. Leave out any chatter before or after the prose. When a section was rewritten several times, use the last version the author accepted.
+- notes: standing style instructions the author gave (voice, tense, POV, things to avoid), as short markdown bullets; empty string if none.`;
+
+function locate(text, phrase, fromEnd) {
+  if (!phrase) return -1;
+  const norm = (s) => s.replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/[–—]/g, '-');
+  const t = norm(text), p = norm(phrase.trim());
+  const i = fromEnd ? t.lastIndexOf(p) : t.indexOf(p);
+  if (i >= 0) return fromEnd ? i + p.length : i;
+  // whitespace-insensitive retry
+  const re = new RegExp(p.split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+'), 'g');
+  const hits = [...t.matchAll(re)];
+  if (!hits.length) return -1;
+  const h = fromEnd ? hits[hits.length - 1] : hits[0];
+  return fromEnd ? h.index + h[0].length : h.index;
+}
+
+export async function importVeniceChat(file, onStatus = () => {}) {
+  onStatus('Reading the file…');
+  let json;
+  try { json = JSON.parse(await file.text()); } catch { throw new Error("That file isn't valid JSON."); }
+  const msgs = extractMessages(json);
+  if (msgs.filter((m) => m.role === 'assistant').length < 1) throw new Error("Couldn't find a conversation in that file.");
+  const settings = await store.getSettings();
+  const model = store.stepModel(settings, null, 'outline');
+  const transcript = msgs.map((m, i) => `[#${i}] ${m.role.toUpperCase()}:\n${m.text}`).join('\n\n');
+  onStatus(`Found ${msgs.length} messages. Asking ${model.label} to find the outline and prose…`);
+  const base = { messages: [{ role: 'system', content: PROMPT }, { role: 'user', content: transcript }], temperature: 0.1, max_tokens: 12000 };
+  let res;
+  try {
+    res = await chat(settings, model, { ...base, response_format: { type: 'json_schema', json_schema: { name: 'story_import', strict: true, schema: SCHEMA } } });
+  } catch (e) {
+    if (e.status !== 400) throw e;
+    res = await chat(settings, model, { ...base, response_format: { type: 'json_object' } });
+  }
+  let out;
+  try { out = JSON.parse((res.choices[0].message?.content || '').replace(/^```(json)?\s*|```\s*$/g, '').trim()); }
+  catch { throw new Error(`${model.label} didn't return a usable result. Try again or pick another Outline model.`); }
+  if (!Array.isArray(out.segments) || !out.segments.length) throw new Error('No finished prose was found in that chat.');
+
+  onStatus('Creating the story…');
+  const story = await store.createStory(out.title || titleOf(json) || 'Imported story');
+  const change = store.beginChange(story.id, 'Import from Venice chat');
+  let approx = 0;
+  for (const [i, seg] of out.segments.entries()) {
+    const src = msgs[seg.message];
+    if (!src) continue;
+    let text = src.text;
+    const a = locate(text, seg.start, false), b = locate(text, seg.end, true);
+    if (a >= 0 && b > a) text = text.slice(a, b);
+    else approx++;
+    await store.writeFile(story.id, sectionPath(i + 1), text.trim() + '\n', change);
+  }
+  if (out.brief) await store.writeFile(story.id, 'brief.md', out.brief.trim() + '\n', change);
+  if (out.outline) await store.writeFile(story.id, 'outline.md', out.outline.trim() + '\n', change);
+  if (out.notes?.trim()) await store.writeFile(story.id, 'notes.md', out.notes.trim() + '\n', change);
+  await store.commitChange(change);
+  const s = await store.getStory(story.id);
+  s.syncedOutline = out.outline || null;
+  await store.saveStory(s);
+  await store.addUsage(story.id, model, res.usage);
+  await store.addChat(story.id, 'system', `Imported from a Venice chat: ${out.segments.length} sections from ${msgs.length} messages.` +
+    (approx ? ` For ${approx} section${approx > 1 ? 's' : ''} the exact start or end couldn't be matched, so the whole message was used; check those in the reader.` : ''));
+  return story;
+}

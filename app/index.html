@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>Storybuilder</title>
+<meta name="description" content="A personal harness for developing short fiction with an AI agent that edits stored files.">
+<meta name="theme-color" content="#16302b">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <a class="back" id="back" href="#/" aria-label="Back" hidden>‹</a>
+  <h1 id="title">Storybuilder</h1>
+  <a class="icon" id="settingsLink" href="#/settings" aria-label="Settings">⚙</a>
+</header>
+<div id="statusbar" class="statusbar" hidden>
+  <span id="statusText"></span>
+  <button id="stopBtn" class="link">Stop</button>
+</div>
+<main id="view"></main>
+<nav id="tabs" class="tabs" hidden></nav>
+<div id="toast" class="toast" role="status" hidden></div>
+<div id="sheetWrap" class="sheet-wrap" hidden><div class="sheet" id="sheet"></div></div>
+<div id="updateBar" class="update" hidden>A new version is ready. <button id="updateBtn" class="link">Reload</button></div>
+<script src="vendor/jszip.min.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

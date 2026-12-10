@@ -1,0 +1,597 @@
+import * as db from './db.js';
+import * as store from './store.js';
+import * as wf from './workflow.js';
+import { listModels } from './llm.js';
+import { checkModel } from './modelcheck.js';
+import { exportZip, importZip } from './backup.js';
+import { importVeniceChat } from './veniceimport.js';
+
+export const VERSION = '0.1.0';
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const view = $('view');
+const ls = {
+  get(k, d) { try { const v = localStorage.getItem('sb_' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('sb_' + k, JSON.stringify(v)); } catch { /* ignore */ } },
+};
+
+// ---------- tiny markdown ----------
+function inline(s) {
+  return esc(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/(^|[^*])\*(?!\s)(.+?)\*/g, '$1<em>$2</em>').replace(/(^|\W)_(?!\s)(.+?)_(?=\W|$)/g, '$1<em>$2</em>');
+}
+function md(text) {
+  const out = []; let list = false, para = [];
+  const flush = () => { if (para.length) { out.push('<p>' + inline(para.join(' ')) + '</p>'); para = []; } };
+  const endList = () => { if (list) { out.push('</ul>'); list = false; } };
+  for (const raw of String(text || '').split('\n')) {
+    const line = raw.trimEnd();
+    let m;
+    if (!line.trim()) { flush(); endList(); continue; }
+    if ((m = line.match(/^(#{1,3})\s+(.*)/))) { flush(); endList(); out.push(`<h${m[1].length}>${inline(m[2])}</h${m[1].length}>`); continue; }
+    if (/^\s*(\* \* \*|\*\*\*|---)\s*$/.test(line)) { flush(); endList(); out.push('<hr>'); continue; }
+    if ((m = line.match(/^\s*[-*]\s+(.*)/))) { flush(); if (!list) { out.push('<ul>'); list = true; } out.push('<li>' + inline(m[1]) + '</li>'); continue; }
+    endList(); para.push(line.trim());
+  }
+  flush(); endList();
+  return out.join('');
+}
+
+// ---------- ui helpers ----------
+let toastT;
+function toast(msg, ms = 3200) {
+  const t = $('toast'); t.textContent = msg; t.hidden = false;
+  clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), ms);
+}
+function sheet(html, onMount) {
+  $('sheet').innerHTML = html; $('sheetWrap').hidden = false;
+  onMount?.($('sheet'));
+}
+function closeSheet() { $('sheetWrap').hidden = true; $('sheet').innerHTML = ''; }
+$('sheetWrap').addEventListener('click', (e) => { if (e.target.id === 'sheetWrap') closeSheet(); });
+function confirmSheet(text, okLabel = 'OK', danger = false) {
+  return new Promise((res) => {
+    sheet(`<p>${esc(text)}</p><div class="row"><button class="btn ${danger ? 'bad' : 'pri'}" data-a="ok">${esc(okLabel)}</button><button class="btn" data-a="no">Cancel</button></div>`, (el) => {
+      el.addEventListener('click', (e) => { const a = e.target.dataset.a; if (a) { closeSheet(); res(a === 'ok'); } });
+    });
+  });
+}
+function ago(ts) {
+  if (!ts) return 'never';
+  const s = (Date.now() - ts) / 1000;
+  if (s < 60) return 'just now'; if (s < 3600) return Math.round(s / 60) + ' min ago';
+  if (s < 86400) return Math.round(s / 3600) + ' h ago'; return Math.round(s / 86400) + ' d ago';
+}
+function money(n) { return n < 0.01 ? '<$0.01' : '$' + n.toFixed(2); }
+function modelOptions(settings, selected, { allowDefault = false, needTools = false } = {}) {
+  return (allowDefault ? `<option value="">Use default</option>` : '') + settings.models.map((m) =>
+    `<option value="${esc(m.key)}" ${m.key === selected ? 'selected' : ''}>${esc(m.label)}${m.tools === 'fail' ? ' (text only)' : ''}${needTools && m.tools === 'fail' ? ' ⚠' : ''}</option>`).join('');
+}
+function download(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+async function act(storyId, fn) {
+  try { await fn(); }
+  catch (e) { if (e.name !== 'AbortError') toast(e.message, 6000); }
+  finally { if (cur.storyId === storyId) render(); }
+}
+
+// ---------- status bar ----------
+let lastStatus = {};
+wf.onStatus((s) => {
+  if (s.storyId !== cur.storyId) return;
+  const bar = $('statusbar');
+  if (s.error) { lastStatus = { error: s.text }; }
+  else if (s.busy) { lastStatus = { busy: s.text }; }
+  else if (s.done) { lastStatus = lastStatus.error ? lastStatus : {}; }
+  else if (s.text) { lastStatus = { info: s.text }; }
+  paintStatus();
+  if (s.done) render();
+});
+function paintStatus() {
+  const bar = $('statusbar');
+  const st = cur.storyId ? lastStatus : {};
+  const text = st.busy || st.error || st.info;
+  bar.hidden = !text;
+  bar.classList.toggle('error', !!st.error);
+  $('statusText').innerHTML = text ? (st.busy ? '<span class="row" style="flex-wrap:nowrap"><span class="spin"></span><span>' + esc(text) + '</span></span>' : esc(text)) : '';
+  $('stopBtn').textContent = st.busy ? 'Stop' : 'Dismiss';
+}
+$('stopBtn').addEventListener('click', () => {
+  if (lastStatus.busy && cur.storyId) wf.stop(cur.storyId);
+  else { lastStatus = {}; paintStatus(); }
+});
+
+// ---------- routing ----------
+const cur = { storyId: null, tab: 'chat' };
+window.addEventListener('hashchange', () => { closeSheet(); render(); });
+async function render() {
+  const h = location.hash.replace(/^#\/?/, '');
+  const parts = h.split('/');
+  $('tabs').hidden = true; $('back').hidden = true; $('back').href = '#/'; $('settingsLink').hidden = false;
+  document.body.className = '';
+  view.onclick = null; window.onscroll = null; document.onselectionchange = null;
+  if (parts[0] === 's' && parts[1]) {
+    if (cur.storyId !== parts[1]) lastStatus = {};
+    cur.storyId = parts[1]; cur.tab = parts[2] || 'chat';
+    await renderStory();
+  } else {
+    cur.storyId = null; lastStatus = {};
+    if (parts[0] === 'settings') await renderSettings(parts[1]);
+    else await renderLibrary();
+  }
+  paintStatus();
+}
+
+// ---------- library ----------
+async function renderLibrary() {
+  $('title').textContent = 'Storybuilder';
+  const [stories, settings] = await Promise.all([store.listStories(), store.getSettings()]);
+  const rows = [];
+  for (const s of stories) {
+    const c = await wf.load(s.id);
+    const words = await store.wordCount(s.id);
+    const phase = { ideas: 'Ideas', outline: c.outline ? 'Outline' : 'Brief', revise: 'Draft' }[wf.phaseOf(c)];
+    rows.push(`<a class="card story-item" href="#/s/${esc(s.id)}"><div class="row"><h3>${esc(s.title)}</h3><span class="badge">${phase}</span></div>
+      <div class="muted">${words ? words.toLocaleString() + ' words · ' : ''}${ago(s.updated)}${wf.outOfSync(c) ? ' · <span class="badge warn">Out of sync</span>' : ''}</div></a>`);
+  }
+  const needKey = !settings.providers.some((p) => p.key);
+  const stale = stories.length && (!settings.lastExport || Date.now() - settings.lastExport > 14 * 864e5);
+  view.innerHTML = `
+    ${needKey ? `<div class="banner"><span>Add your Venice API key to get started.</span><a class="btn pri" href="#/settings">Settings</a></div>` : ''}
+    ${stale ? `<div class="banner"><span>Last backup: ${ago(settings.lastExport)}. Your stories only live on this device.</span><button class="btn" id="expAll">Export all</button></div>` : ''}
+    <div class="actions"><button class="btn pri" id="newStory">New story</button><label class="btn" style="display:inline-grid;place-items:center">Import Venice chat<input type="file" id="vImp" accept=".json,application/json" hidden></label></div>
+    ${rows.join('') || '<div class="empty">No stories yet.</div>'}`;
+  $('newStory').onclick = async () => {
+    const s = await store.createStory('Untitled story');
+    location.hash = `#/s/${s.id}`;
+  };
+  $('expAll')?.addEventListener('click', exportAll);
+  $('vImp').onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    sheet('<h2>Importing</h2><p class="row" style="flex-wrap:nowrap"><span class="spin" style="width:16px;height:16px;border:2px solid var(--acc);border-right-color:transparent;border-radius:50%;animation:spin .8s linear infinite;flex:none"></span><span id="vStat">Starting…</span></p>');
+    try {
+      const story = await importVeniceChat(f, (t) => { const el = $('vStat'); if (el) el.textContent = t; });
+      closeSheet(); location.hash = `#/s/${story.id}/read`;
+    } catch (err) {
+      sheet(`<h2>Import failed</h2><p>${esc(err.message)}</p><button class="btn" id="vOk">OK</button>`, (el) => { el.querySelector('#vOk').onclick = closeSheet; });
+    }
+  };
+}
+async function exportAll() {
+  const ids = (await store.listStories()).map((s) => s.id);
+  if (!ids.length) return toast('Nothing to export.');
+  download(await exportZip(ids), `storybuilder-${new Date().toLocaleDateString('en-CA')}.zip`);
+  toast('Exported. Keep the file somewhere safe.');
+  render();
+}
+
+// ---------- story ----------
+const TABS = [['chat', '💬', 'Chat'], ['outline', '☰', 'Outline'], ['read', '📖', 'Read'], ['issues', '⚑', 'Issues'], ['more', '⋯', 'More']];
+async function renderStory() {
+  const id = cur.storyId;
+  const c = await wf.load(id);
+  if (!c.story) { location.hash = '#/'; return; }
+  $('title').textContent = c.story.title;
+  $('back').hidden = false;
+  const issues = await store.issues(id);
+  const open = issues.filter((i) => i.status === 'open').length;
+  const nav = $('tabs'); nav.hidden = false;
+  nav.innerHTML = TABS.map(([k, icon, label]) => `<a href="#/s/${esc(id)}/${k}" class="${cur.tab === k ? 'on' : ''}"><b>${icon}</b>${label}${k === 'issues' && open ? `<span class="dot">${open}</span>` : ''}</a>`).join('');
+  if (wf.isRunning(id) && !lastStatus.busy) lastStatus = { busy: 'Working…' };
+  const job = await store.getJob(id);
+  const resume = job && !wf.isRunning(id)
+    ? `<div class="banner"><span>Paused: ${esc(jobLabel(job))}</span><button class="btn pri sm" id="resumeJob">Resume</button><button class="btn sm" id="dropJob">Discard</button></div>` : '';
+  const fn = { chat: tabChat, outline: tabOutline, read: tabRead, issues: tabIssues, more: tabMore }[cur.tab] || tabChat;
+  await fn(c, resume, issues);
+  $('resumeJob')?.addEventListener('click', () => act(id, () => wf.runJob(id)));
+  $('dropJob')?.addEventListener('click', async () => { await store.clearJob(id); render(); });
+}
+function jobLabel(j) {
+  if (j.type === 'draft') return `drafting, ${j.i} of ${j.sections.length} sections done`;
+  if (j.type === 'checks') return `checks, ${j.i} of ${j.passes.length} passes done`;
+  if (j.type === 'sync') return 'syncing the draft to the outline';
+  if (j.type === 'notes') return 'applying reader notes';
+  return j.type;
+}
+
+async function tabChat(c, resume) {
+  const id = c.story.id;
+  const busy = wf.isRunning(id);
+  const phase = wf.phaseOf(c);
+  const log = await store.chatLog(id);
+  const notes = await store.notes(id);
+  const issue = c.story.activeIssue ? (await store.issues(id)).find((i) => i.id === c.story.activeIssue) : null;
+  const acts = [];
+  const dis = busy ? 'disabled' : '';
+  if (phase === 'ideas') {
+    acts.push(`<button class="btn pri sm" id="aLock" ${dis || (log.some((m) => m.role === 'user') ? '' : 'disabled')}>Lock idea</button>`);
+    acts.push(`<button class="btn sm" id="aRefs" ${dis}>References (${(c.story.refs || []).length})</button>`);
+  } else if (!c.outline) {
+    acts.push(`<button class="btn pri sm" id="aOutline" ${dis}>Draft outline</button>`);
+  } else if (!c.sections.length) {
+    acts.push(`<button class="btn pri sm" id="aDraft" ${dis}>Draft story</button>`);
+  } else {
+    if (wf.outOfSync(c)) acts.push(`<button class="btn pri sm" id="aSync" ${dis}>Sync draft to outline</button>`);
+    if (notes.length) acts.push(`<button class="btn pri sm" id="aNotes" ${dis}>Send ${notes.length} note${notes.length > 1 ? 's' : ''}</button>`);
+    acts.push(`<button class="btn sm" id="aChecks" ${dis}>Run checks</button>`);
+  }
+  const hint = {
+    ideas: 'Talk through story ideas. When one is settled, lock it in.',
+    outline: c.outline ? 'Give feedback on the outline. When it\'s right, draft the story.' : 'The brief is saved. Draft the outline next.',
+    revise: 'Tell the agent what to change in the story or the outline.',
+  }[phase];
+  view.innerHTML = `${resume}
+    ${issue ? `<div class="banner"><span><b>Discussing an issue:</b> ${esc(issue.problem)}</span><button class="btn sm" id="iDone">Mark resolved</button><button class="btn sm" id="iClose">Stop discussing</button></div>` : ''}
+    <div class="chat" id="chatLog">${log.length ? log.map((m) => m.role === 'assistant' ? `<div class="msg assistant">${md(m.content)}</div>` : `<div class="msg ${m.role}">${esc(m.content)}</div>`).join('') : `<div class="empty">${esc(hint)}</div>`}</div>
+    <div class="chat-pad" style="height:${acts.length ? 140 : 90}px"></div>
+    <div class="composer"><div class="wrap">${acts.length ? `<div class="actions">${acts.join('')}</div>` : ''}<div class="in"><textarea id="msgIn" rows="1" placeholder="${esc(issue ? 'How should this be handled?' : hint)}"></textarea><button class="btn pri" id="sendBtn" ${dis}>Send</button></div></div></div>`;
+  const ta = $('msgIn');
+  ta.value = ls.get('draft_' + id, '');
+  const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, innerHeight * 0.4) + 'px'; };
+  ta.addEventListener('input', () => { ls.set('draft_' + id, ta.value); grow(); });
+  grow();
+  const sendNow = () => {
+    const t = ta.value.trim(); if (!t || wf.isRunning(id)) return;
+    ta.value = ''; ls.set('draft_' + id, '');
+    act(id, () => wf.send(id, t));
+    setTimeout(render, 50);
+  };
+  $('sendBtn').onclick = sendNow;
+  window.scrollTo(0, document.body.scrollHeight);
+  $('aLock')?.addEventListener('click', () => act(id, () => wf.lockIdea(id)));
+  $('aRefs')?.addEventListener('click', () => refsSheet(c.story));
+  $('aOutline')?.addEventListener('click', () => act(id, async () => { await wf.draftOutline(id); await titleFromOutline(id); }));
+  $('aDraft')?.addEventListener('click', () => act(id, () => wf.draftStory(id)));
+  $('aSync')?.addEventListener('click', () => act(id, () => wf.syncDraft(id)));
+  $('aNotes')?.addEventListener('click', () => act(id, () => wf.sendNotes(id)));
+  $('aChecks')?.addEventListener('click', () => act(id, () => wf.runChecks(id)));
+  $('iDone')?.addEventListener('click', async () => { await wf.setIssue(issue.id, 'fixed'); render(); });
+  $('iClose')?.addEventListener('click', async () => { await wf.closeIssueChat(id); render(); });
+}
+async function titleFromOutline(id) {
+  const story = await store.getStory(id);
+  const o = await store.readFile(id, 'outline.md');
+  const m = o?.match(/^#\s+(.+)$/m);
+  if (m && story.title === 'Untitled story') { story.title = m[1].trim(); await store.saveStory(story); }
+}
+
+async function refsSheet(story) {
+  const others = (await store.listStories()).filter((s) => s.id !== story.id);
+  sheet(`<h2>Reference stories</h2><p class="muted">Their full text is sent with idea discussions.</p>
+    ${others.map((s) => `<label class="list-row"><input type="checkbox" value="${esc(s.id)}" ${(story.refs || []).includes(s.id) ? 'checked' : ''}><div>${esc(s.title)}</div></label>`).join('') || '<p class="muted">No other stories yet.</p>'}
+    <div class="row" style="margin-top:12px"><button class="btn pri" id="refSave">Save</button></div>`, (el) => {
+    el.querySelector('#refSave').onclick = async () => {
+      const s = await store.getStory(story.id);
+      s.refs = [...el.querySelectorAll('input:checked')].map((i) => i.value);
+      await store.saveStory(s); closeSheet(); render();
+    };
+  });
+}
+
+async function tabOutline(c, resume) {
+  const sync = wf.outOfSync(c);
+  const busy = wf.isRunning(c.story.id);
+  view.innerHTML = `${resume}
+    ${sync ? `<div class="banner"><span><span class="badge warn">Out of sync</span> The outline changed since the draft was written.</span><button class="btn pri sm" id="oSync" ${busy ? 'disabled' : ''}>Sync draft</button></div>` : ''}
+    <div class="card md">${c.outline ? md(c.outline) : '<p class="muted">No outline yet.</p>'}</div>
+    <details class="card"><summary>Brief</summary><div class="md" style="margin-top:10px">${c.brief ? md(c.brief) : '<p class="muted">No brief yet. Lock an idea in Chat.</p>'}</div></details>
+    <p class="muted">To change the outline, describe the change in Chat.</p>`;
+  $('oSync')?.addEventListener('click', () => act(c.story.id, () => wf.syncDraft(c.story.id)));
+}
+
+// ---------- reader ----------
+const RS = { sizes: [16, 17, 18, 19, 20, 22, 24, 26], spacing: [1.5, 1.7, 1.9] };
+async function tabRead(c, resume) {
+  const id = c.story.id;
+  const pref = ls.get('reader', { size: 3, spacing: 1, theme: 'auto' });
+  if (pref.theme !== 'auto') document.body.classList.add('r-' + pref.theme);
+  const notes = await store.notes(id);
+  const sections = c.sections.map((f) => {
+    const paras = []; let first = true;
+    for (const block of f.content.split(/\n\s*\n/)) {
+      const b = block.trim(); if (!b) continue;
+      if (/^(\* \* \*|\*\*\*|---)$/.test(b)) { paras.push('<hr>'); first = true; continue; }
+      paras.push(`<p class="${first ? 'first' : ''}">${inline(b.replace(/\n/g, ' '))}</p>`); first = false;
+    }
+    return `<section data-file="${esc(f.path)}">${paras.join('')}</section>`;
+  }).join('');
+  view.innerHTML = `${resume}
+    <div class="reader-bar">
+      ${notes.length ? `<button class="btn pri sm" id="rSend" ${wf.isRunning(id) ? 'disabled' : ''}>Send ${notes.length} note${notes.length > 1 ? 's' : ''}</button><button class="btn sm" id="rList">Notes</button>` : ''}
+      <button class="btn sm" id="rA" aria-label="Text settings">Aa</button>
+    </div>
+    ${c.sections.length ? `<article class="reader" id="reader" style="--rs:${RS.sizes[pref.size]}px;--rl:${RS.spacing[pref.spacing]}"><h1 class="rt">${esc(c.story.title)}</h1>${sections}</article>`
+      : '<div class="empty">Nothing to read yet. Draft the story first.</div>'}
+    <button class="btn pri fab" id="noteFab" hidden>Note for agent</button>`;
+  const key = 'pos_' + id;
+  const pos = ls.get(key, 0);
+  requestAnimationFrame(() => window.scrollTo(0, pos * document.body.scrollHeight));
+  const onScroll = () => { if (cur.tab === 'read' && cur.storyId === id) ls.set(key, window.scrollY / Math.max(1, document.body.scrollHeight)); };
+  window.onscroll = onScroll;
+  $('rA').onclick = () => readerSettings(pref);
+  $('rSend')?.addEventListener('click', () => act(id, () => wf.sendNotes(id)));
+  $('rList')?.addEventListener('click', () => notesSheet(id));
+  const fab = $('noteFab');
+  let sel = null;
+  document.onselectionchange = () => {
+    if (cur.tab !== 'read') return;
+    const s = document.getSelection();
+    const text = s?.toString().trim();
+    const node = s?.anchorNode?.parentElement?.closest('section[data-file]');
+    if (text && node && $('reader')?.contains(node)) { sel = { file: node.dataset.file, quote: text }; fab.hidden = false; }
+    else if (!$('sheetWrap').hidden) { /* keep selection while sheet open */ }
+    else { fab.hidden = true; }
+  };
+  fab.onclick = () => {
+    if (!sel) return;
+    const pick = sel;
+    sheet(`<h2>Note for agent</h2><blockquote class="muted" style="font-family:var(--serif)">${esc(pick.quote.length > 400 ? pick.quote.slice(0, 400) + '…' : pick.quote)}</blockquote>
+      <textarea id="noteIn" rows="4" placeholder="What should change here?"></textarea>
+      <div class="row" style="margin-top:10px"><button class="btn pri" id="noteSave">Add note</button><button class="btn" id="noteCancel">Cancel</button></div>`, (el) => {
+      el.querySelector('#noteIn').focus();
+      el.querySelector('#noteCancel').onclick = closeSheet;
+      el.querySelector('#noteSave').onclick = async () => {
+        const note = el.querySelector('#noteIn').value.trim(); if (!note) return;
+        await store.saveNote({ storyId: id, file: pick.file, quote: pick.quote, note, ts: Date.now() });
+        closeSheet(); document.getSelection()?.removeAllRanges(); fab.hidden = true;
+        toast('Note added.'); render();
+      };
+    });
+  };
+}
+function readerSettings(pref) {
+  const save = () => { ls.set('reader', pref); render(); };
+  sheet(`<h2>Text</h2>
+    <label class="f">Size</label><div class="row"><button class="btn" data-a="s-">A−</button><button class="btn" data-a="s+">A+</button></div>
+    <label class="f">Line spacing</label><div class="row">${['Compact', 'Normal', 'Loose'].map((l, i) => `<button class="btn ${pref.spacing === i ? 'pri' : ''}" data-sp="${i}">${l}</button>`).join('')}</div>
+    <label class="f">Theme</label><div class="row">${['auto', 'light', 'sepia', 'dark'].map((t) => `<button class="btn ${pref.theme === t ? 'pri' : ''}" data-th="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div>`, (el) => {
+    el.onclick = (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.a === 's-') pref.size = Math.max(0, pref.size - 1);
+      if (b.dataset.a === 's+') pref.size = Math.min(RS.sizes.length - 1, pref.size + 1);
+      if (b.dataset.sp) pref.spacing = +b.dataset.sp;
+      if (b.dataset.th) pref.theme = b.dataset.th;
+      save(); readerSettings(pref);
+    };
+  });
+}
+async function notesSheet(id) {
+  const notes = await store.notes(id);
+  sheet(`<h2>Notes for the agent</h2>${notes.map((n) => `<div class="list-row"><div><div class="muted" style="font-family:var(--serif)">“${esc(n.quote.slice(0, 160))}${n.quote.length > 160 ? '…' : ''}”</div><div>${esc(n.note)}</div></div><button class="btn sm" data-del="${n.id}">Remove</button></div>`).join('') || '<p class="muted">No notes.</p>'}`, (el) => {
+    el.onclick = async (e) => { const d = e.target.dataset.del; if (d) { await store.deleteNote(+d); closeSheet(); render(); notesSheet(id); } };
+  });
+}
+
+// ---------- issues ----------
+async function tabIssues(c, resume, issues) {
+  const id = c.story.id;
+  const open = issues.filter((i) => i.status === 'open');
+  const fixed = issues.filter((i) => i.status === 'fixed').reverse();
+  const ignored = issues.filter((i) => i.status === 'ignored');
+  const busy = wf.isRunning(id);
+  const item = (i, btns) => `<div class="card issue"><div class="row" style="justify-content:space-between"><span class="badge">${esc(i.type)}</span><span class="muted">${esc(i.file)} · ${esc(i.model)}</span></div>
+    <div style="margin-top:6px">${esc(i.problem)}</div><blockquote>${esc(i.quote)}</blockquote>${i.replacement && i.status === 'fixed' ? `<div class="muted">Replaced with: <span style="font-family:var(--serif)">${esc(i.replacement)}</span></div>` : ''}
+    ${btns ? `<div class="row" style="margin-top:8px">${btns}</div>` : ''}</div>`;
+  view.innerHTML = `${resume}
+    <div class="actions"><button class="btn pri sm" id="iRun" ${busy || !c.sections.length ? 'disabled' : ''}>Run checks</button></div>
+    <h2>Open (${open.length})</h2>
+    ${open.map((i) => item(i, `<button class="btn pri sm" data-disc="${i.id}">Discuss</button><button class="btn sm" data-fix="${i.id}">Resolved</button><button class="btn sm" data-ign="${i.id}">Ignore</button>`)).join('') || '<p class="muted">Nothing needs you.</p>'}
+    <details class="card"><summary>Fixed automatically and resolved (${fixed.length})</summary><div style="margin-top:10px">${fixed.map((i) => item(i, '')).join('') || '<p class="muted">None yet.</p>'}</div></details>
+    <details class="card"><summary>Ignored (${ignored.length})</summary><div style="margin-top:10px">${ignored.map((i) => item(i, `<button class="btn sm" data-reopen="${i.id}">Reopen</button>`)).join('') || '<p class="muted">None.</p>'}</div></details>`;
+  $('iRun').onclick = () => act(id, () => wf.runChecks(id));
+  view.onclick = async (e) => {
+    const d = e.target.dataset;
+    if (d.disc) { await wf.openIssueChat(id, +d.disc); location.hash = `#/s/${id}/chat`; }
+    else if (d.fix) { await wf.setIssue(+d.fix, 'fixed'); render(); }
+    else if (d.ign) { await wf.setIssue(+d.ign, 'ignored'); render(); }
+    else if (d.reopen) { await wf.setIssue(+d.reopen, 'open'); render(); }
+  };
+}
+
+// ---------- more ----------
+async function tabMore(c, resume) {
+  view.onclick = null;
+  const id = c.story.id;
+  const settings = await store.getSettings();
+  const hist = await store.history(id);
+  const u = c.story.usage || { in: 0, out: 0, cost: 0 };
+  const words = await store.wordCount(id);
+  const busy = wf.isRunning(id);
+  view.innerHTML = `${resume}
+    <h2>Title</h2>
+    <div class="row"><input type="text" id="mTitle" value="${esc(c.story.title)}"><button class="btn" id="mTitleSave">Rename</button></div>
+    <h2>Standing instructions</h2>
+    <p class="muted">Sent with every request for this story: voice, point of view, tense, length, things to avoid.</p>
+    <textarea id="mNotes" rows="5" placeholder="e.g. Close third person, past tense. Spare, concrete prose. No epilogues.">${esc(c.notes || '')}</textarea>
+    <div class="row" style="margin-top:8px"><button class="btn" id="mNotesSave">Save instructions</button></div>
+    <h2>History</h2>
+    <p class="muted">Every agent change is recorded. Restoring undoes that change and everything after it.</p>
+    <div class="card">${hist.slice(0, 40).map((h, i) => `<div class="list-row"><div><div>${esc(h.label)}</div><div class="muted">${ago(h.ts)} · ${Object.keys(h.files).map(esc).join(', ')}</div></div><button class="btn sm" data-undo="${h.id}" ${busy ? 'disabled' : ''}>${i === 0 ? 'Undo' : 'Restore before'}</button></div>`).join('') || '<p class="muted">No changes yet.</p>'}</div>
+    <h2>Models for this story</h2>
+    ${Object.entries(store.STEP_NAMES).map(([k, n]) => `<label class="f">${n}</label><select data-step="${k}">${modelOptions(settings, c.story.models?.[k], { allowDefault: true })}</select>`).join('')}
+    <h2>Usage</h2>
+    <table class="kv"><tr><td>Words</td><td>${words.toLocaleString()}</td></tr><tr><td>Tokens in / out</td><td>${u.in.toLocaleString()} / ${u.out.toLocaleString()}</td></tr><tr><td>Estimated cost</td><td>${money(u.cost)}</td></tr></table>
+    <h2>Story</h2>
+    <div class="row">
+      <button class="btn" id="mExport">Export story</button>
+      <button class="btn" id="mRedraft" ${busy || !c.outline ? 'disabled' : ''}>Redraft from outline</button>
+      <button class="btn" id="mClearChat">Clear chat</button>
+      <button class="btn bad" id="mDelete">Delete story</button>
+    </div>`;
+  $('mTitleSave').onclick = async () => { const s = await store.getStory(id); s.title = $('mTitle').value.trim() || s.title; await store.saveStory(s); toast('Renamed.'); render(); };
+  $('mNotesSave').onclick = async () => {
+    const ch = store.beginChange(id, 'Standing instructions');
+    await store.writeFile(id, 'notes.md', $('mNotes').value, ch); await store.commitChange(ch); toast('Saved.');
+  };
+  view.querySelectorAll('select[data-step]').forEach((sel) => sel.onchange = async () => {
+    const s = await store.getStory(id); s.models = s.models || {};
+    if (sel.value) s.models[sel.dataset.step] = sel.value; else delete s.models[sel.dataset.step];
+    await store.saveStory(s); toast('Saved.');
+  });
+  view.querySelectorAll('[data-undo]').forEach((b) => b.onclick = async () => {
+    const n = await store.undoTo(id, +b.dataset.undo); toast(`Restored (${n} change${n > 1 ? 's' : ''} undone).`); render();
+  });
+  $('mExport').onclick = async () => download(await exportZip([id]), `${c.story.title.replace(/[^\w -]+/g, '').trim() || 'story'}.zip`);
+  $('mRedraft').onclick = async () => { if (await confirmSheet('Redraft the whole story from the current outline? The current draft can be restored from History.', 'Redraft')) act(id, () => wf.draftStory(id)); };
+  $('mClearChat').onclick = async () => { if (await confirmSheet('Clear the chat log? Files are not affected.', 'Clear')) { await store.clearChat(id); render(); } };
+  $('mDelete').onclick = async () => { if (await confirmSheet(`Delete "${c.story.title}" and everything in it? This can't be undone.`, 'Delete', true)) { await db.deleteStory(id); location.hash = '#/'; } };
+}
+
+// ---------- settings ----------
+const CHECK_TYPES = { structural: 'Structural', continuity: 'Continuity', prose: 'Prose', custom: 'Custom' };
+async function renderSettings(sub) {
+  $('back').hidden = false; $('settingsLink').hidden = true;
+  if (sub === 'add') return renderAddModel();
+  $('title').textContent = 'Settings';
+  const s = await store.getSettings();
+  view.onclick = null;
+  view.innerHTML = `
+    <h2>Providers</h2>
+    ${s.providers.map((p, i) => `<div class="card"><h3>${esc(p.name)}</h3><div class="muted">${esc(p.baseUrl)}</div>
+      <label class="f">API key</label><input type="password" data-key="${i}" value="${esc(p.key)}" autocomplete="off" placeholder="Paste key">
+      ${p.id !== 'venice' ? `<div class="row" style="margin-top:8px"><button class="btn sm bad" data-delprov="${i}">Remove provider</button></div>` : ''}</div>`).join('')}
+    <details class="card"><summary>Add an OpenAI-compatible provider</summary>
+      <label class="f">Name</label><input type="text" id="pName" placeholder="NanoGPT">
+      <label class="f">Base URL</label><input type="text" id="pUrl" placeholder="https://…/v1">
+      <div class="row" style="margin-top:10px"><button class="btn" id="pAdd">Add provider</button></div></details>
+
+    <h2>My models</h2>
+    <div class="card">${s.models.map((m, i) => `<div class="list-row"><div><div>${esc(m.label)}</div><div class="muted">${esc(m.provider)} · ${esc(m.id)}${m.price ? ` · $${m.price.in}/$${m.price.out}` : ''}</div></div>
+      <span class="badge ${m.tools === 'ok' ? 'ok' : m.tools === 'fail' ? 'bad' : 'warn'}">${m.tools === 'ok' ? 'Edits OK' : m.tools === 'fail' ? 'Text only' : 'Untested'}</span>
+      <button class="btn sm" data-test="${i}">Test</button><button class="btn sm" data-rm="${i}" aria-label="Remove">✕</button></div>`).join('')}
+      <div class="row" style="margin-top:10px"><a class="btn pri" href="#/settings/add">Add model</a></div></div>
+
+    <h2>Default model for each step</h2>
+    ${Object.entries(store.STEP_NAMES).map(([k, n]) => `<label class="f">${n}</label><select data-step="${k}">${modelOptions(s, s.steps[k], { needTools: k !== 'ideas' && k !== 'draft' })}</select>`).join('')}
+
+    <h2>Check pipeline</h2>
+    <p class="muted">Each pass reviews the whole story, fixes what it can and flags the rest. Passes run in order; the list repeats.</p>
+    <div id="passes">${s.checks.passes.map((p, i) => `<div class="pass"><select data-ptype="${i}">${Object.entries(CHECK_TYPES).map(([k, n]) => `<option value="${k}" ${p.type === k ? 'selected' : ''}>${n}</option>`).join('')}</select><select data-pmodel="${i}">${modelOptions(s, p.model)}</select><button class="btn" data-prm="${i}" aria-label="Remove pass">✕</button></div>`).join('')}</div>
+    <div class="row"><button class="btn sm" id="passAdd">Add pass</button></div>
+    <label class="f">Repeat the list</label><input type="number" id="repeats" min="1" max="5" value="${s.checks.repeats}">
+    <label class="f">Custom check instructions (for "Custom" passes)</label><textarea id="custom" rows="3">${esc(s.checks.custom)}</textarea>
+
+    <h2>Writing</h2>
+    <label class="f">Temperature for drafting and ideas</label><input type="number" id="tW" step="0.1" min="0" max="2" value="${s.temps.writing}">
+    <label class="f">Temperature for edits</label><input type="number" id="tE" step="0.1" min="0" max="2" value="${s.temps.editing}">
+    <label class="f">Temperature for checks</label><input type="number" id="tC" step="0.1" min="0" max="2" value="${s.temps.checks}">
+    <label class="f">Chat turns sent with each request</label><input type="number" id="hist" min="2" max="40" value="${s.historyTurns}">
+
+    <h2>Backup</h2>
+    <p class="muted">Last export: ${ago(s.lastExport)}</p>
+    <div class="row"><button class="btn" id="expAll2">Export all stories</button><label class="btn" style="display:inline-grid;place-items:center">Import<input type="file" id="imp" accept=".zip" hidden></label></div>
+    <p class="muted" style="margin-top:24px">Storybuilder ${VERSION}</p>`;
+
+  const save = async () => { await store.saveSettings(s); };
+  view.querySelectorAll('[data-key]').forEach((el) => el.onchange = async () => { s.providers[+el.dataset.key].key = el.value.trim(); await save(); toast('Key saved.'); });
+  view.querySelectorAll('[data-delprov]').forEach((el) => el.onclick = async () => { s.providers.splice(+el.dataset.delprov, 1); await save(); render(); });
+  $('pAdd').onclick = async () => {
+    const name = $('pName').value.trim(), url = $('pUrl').value.trim();
+    if (!name || !/^https:\/\//.test(url)) return toast('Enter a name and an https:// base URL.');
+    s.providers.push({ id: name.toLowerCase().replace(/[^a-z0-9]+/g, '-') + '-' + Date.now().toString(36).slice(-3), name, baseUrl: url, key: '' });
+    await save(); render();
+  };
+  view.querySelectorAll('[data-rm]').forEach((el) => el.onclick = async () => {
+    if (s.models.length <= 1) return toast('Keep at least one model.');
+    const m = s.models[+el.dataset.rm];
+    if (!(await confirmSheet(`Remove ${m.label} from My models?`, 'Remove'))) return;
+    s.models.splice(+el.dataset.rm, 1);
+    for (const k of Object.keys(s.steps)) if (s.steps[k] === m.key) s.steps[k] = s.models[0].key;
+    for (const p of s.checks.passes) if (p.model === m.key) p.model = s.models[0].key;
+    await save(); render();
+  });
+  view.querySelectorAll('[data-test]').forEach((el) => el.onclick = () => runModelCheck(s, s.models[+el.dataset.test]));
+  view.querySelectorAll('select[data-step]').forEach((el) => el.onchange = async () => { s.steps[el.dataset.step] = el.value; await save(); toast('Saved.'); });
+  view.querySelectorAll('[data-ptype]').forEach((el) => el.onchange = async () => { s.checks.passes[+el.dataset.ptype].type = el.value; await save(); });
+  view.querySelectorAll('[data-pmodel]').forEach((el) => el.onchange = async () => { s.checks.passes[+el.dataset.pmodel].model = el.value; await save(); });
+  view.querySelectorAll('[data-prm]').forEach((el) => el.onclick = async () => { s.checks.passes.splice(+el.dataset.prm, 1); await save(); render(); });
+  $('passAdd').onclick = async () => { s.checks.passes.push({ type: 'continuity', model: s.models[0].key }); await save(); render(); };
+  const num = (id, set) => $(id).onchange = async () => { const v = parseFloat($(id).value); if (!Number.isNaN(v)) { set(v); await save(); toast('Saved.'); } };
+  num('repeats', (v) => (s.checks.repeats = Math.max(1, Math.min(5, Math.round(v)))));
+  num('tW', (v) => (s.temps.writing = v)); num('tE', (v) => (s.temps.editing = v)); num('tC', (v) => (s.temps.checks = v));
+  num('hist', (v) => (s.historyTurns = Math.max(2, Math.round(v))));
+  $('custom').onchange = async () => { s.checks.custom = $('custom').value; await save(); toast('Saved.'); };
+  $('expAll2').onclick = exportAll;
+  $('imp').onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    try { const names = await importZip(f); toast(`Imported ${names.length} stor${names.length === 1 ? 'y' : 'ies'}.`); }
+    catch (err) { toast(err.message, 6000); }
+  };
+}
+
+async function runModelCheck(s, m) {
+  sheet(`<h2>Testing ${esc(m.label)}</h2><p class="muted" id="mcStep">Starting…</p><div id="mcRes"></div>`, async (el) => {
+    try {
+      const r = await checkModel(s, m, (name) => { el.querySelector('#mcStep').textContent = `Running: ${name}…`; });
+      const fresh = await store.getSettings();
+      const mm = fresh.models.find((x) => x.key === m.key);
+      if (mm) { mm.tools = r.tools; mm.json = r.json; await store.saveSettings(fresh); }
+      el.querySelector('#mcStep').textContent = r.tools === 'ok' ? 'This model can edit files.' : 'This model failed the edit tests; it will be used for text only.';
+      el.querySelector('#mcRes').innerHTML = `<table class="kv">${r.results.map((x) => `<tr><td>${esc(x.name)}</td><td><span class="badge ${x.pass ? 'ok' : 'bad'}">${x.pass ? 'Pass' : 'Fail'}</span> <span class="muted">${esc(x.detail || '')}</span></td></tr>`).join('')}</table><div class="row" style="margin-top:12px"><button class="btn pri" id="mcOk">Done</button></div>`;
+      el.querySelector('#mcOk').onclick = () => { closeSheet(); render(); };
+    } catch (e) {
+      el.querySelector('#mcStep').textContent = e.message;
+    }
+  });
+}
+
+let catalog = { provider: null, list: [] };
+async function renderAddModel() {
+  $('title').textContent = 'Add model';
+  $('back').href = '#/settings';
+  const s = await store.getSettings();
+  const p = s.providers.find((x) => x.id === (catalog.provider || s.providers[0].id)) || s.providers[0];
+  view.innerHTML = `
+    <label class="f">Provider</label><select id="cProv">${s.providers.map((x) => `<option value="${esc(x.id)}" ${x.id === p.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
+    <div class="row" style="margin-top:10px"><button class="btn" id="cLoad">Load model list</button></div>
+    <label class="f">Search</label><input type="search" id="cQ" placeholder="deepseek, uncensored, glm…">
+    <div id="cList" class="card" style="margin-top:10px"><p class="muted">Load the model list to browse.</p></div>`;
+  const paint = () => {
+    const q = $('cQ').value.toLowerCase();
+    const have = new Set(s.models.map((m) => m.key));
+    const rows = catalog.provider === p.id ? catalog.list.filter((m) => !q || (m.id + ' ' + m.label).toLowerCase().includes(q)) : [];
+    $('cList').innerHTML = rows.length ? rows.slice(0, 150).map((m) => `<div class="list-row"><div><div>${esc(m.label)}</div><div class="muted">${esc(m.id)}${m.price ? ` · $${m.price.in}/$${m.price.out} per 1M` : ''}</div></div>
+      ${have.has(p.id + ':' + m.id) ? '<span class="badge">Added</span>' : `<button class="btn sm pri" data-add="${esc(m.id)}">Add</button>`}</div>`).join('') : `<p class="muted">${catalog.list.length ? 'No matches.' : 'Load the model list to browse.'}</p>`;
+  };
+  $('cProv').onchange = () => { catalog = { provider: $('cProv').value, list: [] }; render(); };
+  $('cLoad').onclick = async () => {
+    $('cList').innerHTML = '<p class="muted">Loading…</p>';
+    try { catalog = { provider: p.id, list: await listModels(p) }; paint(); }
+    catch (e) { $('cList').innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
+  };
+  $('cQ').oninput = paint;
+  $('cList').onclick = async (e) => {
+    const id = e.target.dataset.add; if (!id) return;
+    const m = catalog.list.find((x) => x.id === id);
+    const entry = { key: p.id + ':' + id, provider: p.id, id, label: m.label, tools: 'unknown', price: m.price };
+    s.models.push(entry); await store.saveSettings(s); paint();
+    runModelCheck(s, entry);
+  };
+  paint();
+}
+
+// ---------- service worker & boot ----------
+async function boot() {
+  await db.open();
+  db.persist();
+  await store.getSettings();
+  if ('serviceWorker' in navigator) {
+    try {
+      const reg = await navigator.serviceWorker.register('sw.js');
+      let wantReload = false;
+      const prompt = (w) => { $('updateBar').hidden = false; $('updateBtn').onclick = () => { wantReload = true; w.postMessage('skipWaiting'); }; };
+      if (reg.waiting && navigator.serviceWorker.controller) prompt(reg.waiting);
+      reg.addEventListener('updatefound', () => {
+        const w = reg.installing;
+        w?.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) prompt(w); });
+      });
+      navigator.serviceWorker.addEventListener('controllerchange', () => { if (wantReload) { wantReload = false; location.reload(); } });
+      setInterval(() => reg.update().catch(() => {}), 30 * 60 * 1000);
+    } catch { /* offline or unsupported */ }
+  }
+  render();
+}
+boot();

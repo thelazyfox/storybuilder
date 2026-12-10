@@ -1,0 +1,106 @@
+// Tool-calling agent loop over a story's files.
+import * as store from './store.js';
+import { chat } from './llm.js';
+
+export const PATH_RE = /^(brief|outline|notes)\.md$|^story\/\d{2,3}\.md$/;
+
+export const TOOLS = [
+  fn('list_files', 'List the story files with their word counts.', {}),
+  fn('read_file', 'Read a file.', { path: str() }, ['path']),
+  fn('write_file', 'Create or completely replace a file with the given content.', { path: str(), content: str() }, ['path', 'content']),
+  fn('edit_file', 'Replace one passage in a file. old_text must match exactly one place in the file; include enough surrounding text to make it unique.', { path: str(), old_text: str(), new_text: str() }, ['path', 'old_text', 'new_text']),
+  fn('delete_file', 'Delete a story/NN.md file (e.g. when sections are removed).', { path: str() }, ['path']),
+  fn('search', 'Find lines containing text across all files (case-insensitive).', { query: str() }, ['query']),
+];
+function fn(name, description, properties, required = []) {
+  return { type: 'function', function: { name, description, parameters: { type: 'object', properties, required } } };
+}
+function str() { return { type: 'string' }; }
+
+// Locate `needle` in `text` exactly once. Falls back to matching that ignores
+// differences in whitespace and quote/dash styles, which models often get wrong.
+export function findUnique(text, needle) {
+  if (!needle) return { error: 'empty text to find' };
+  const exact = text.split(needle).length - 1;
+  if (exact === 1) { const s = text.indexOf(needle); return { start: s, end: s + needle.length }; }
+  if (exact > 1) return { error: `found ${exact} times; include more surrounding text so it matches once` };
+  const pat = needle.trim().split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    .replace(/["“”]/g, '["“”]').replace(/['‘’]/g, "['‘’]").replace(/[-–—]/g, '[-–—]')).join('\\s+');
+  const re = new RegExp(pat, 'g');
+  const hits = [...text.matchAll(re)];
+  if (hits.length === 1) return { start: hits[0].index, end: hits[0].index + hits[0][0].length };
+  if (hits.length > 1) return { error: `found ${hits.length} times; include more surrounding text so it matches once` };
+  return { error: 'text not found; read the file and copy the passage exactly' };
+}
+
+export async function execTool(storyId, name, args, change) {
+  const p = args?.path;
+  if (['read_file', 'write_file', 'edit_file', 'delete_file'].includes(name) && !PATH_RE.test(p || '')) {
+    return `ERROR: invalid path "${p}". Allowed: brief.md, outline.md, notes.md, story/NN.md`;
+  }
+  switch (name) {
+    case 'list_files': {
+      const files = await store.listFiles(storyId);
+      return files.map((f) => `${f.path} (${f.content.trim() ? f.content.trim().split(/\s+/).length : 0} words)`).join('\n') || '(no files)';
+    }
+    case 'read_file': {
+      const c = await store.readFile(storyId, p);
+      return c == null ? `ERROR: ${p} does not exist` : c;
+    }
+    case 'write_file':
+      await store.writeFile(storyId, p, String(args.content ?? ''), change);
+      return `OK: wrote ${p}`;
+    case 'edit_file': {
+      const c = await store.readFile(storyId, p);
+      if (c == null) return `ERROR: ${p} does not exist`;
+      const hit = findUnique(c, String(args.old_text ?? ''));
+      if (hit.error) return `ERROR: old_text ${hit.error}`;
+      await store.writeFile(storyId, p, c.slice(0, hit.start) + String(args.new_text ?? '') + c.slice(hit.end), change);
+      return `OK: edited ${p}`;
+    }
+    case 'delete_file':
+      if (!/^story\//.test(p)) return 'ERROR: only story/NN.md files can be deleted';
+      await store.deleteFile(storyId, p, change);
+      return `OK: deleted ${p}`;
+    case 'search': {
+      const q = String(args.query || '').toLowerCase();
+      const out = [];
+      for (const f of await store.listFiles(storyId)) {
+        f.content.split('\n').forEach((l, i) => { if (l.toLowerCase().includes(q)) out.push(`${f.path}:${i + 1}: ${l.slice(0, 300)}`); });
+      }
+      return out.slice(0, 60).join('\n') || 'No matches';
+    }
+    default:
+      return `ERROR: unknown tool ${name}`;
+  }
+}
+
+// Run the loop until the model stops calling tools. Returns the final reply text.
+export async function runAgent({ settings, storyId, model, system, messages, change, temperature = 0.5, maxSteps = 16, onEvent = () => {}, signal }) {
+  const convo = [{ role: 'system', content: system }, ...messages];
+  for (let step = 0; step < maxSteps; step++) {
+    const res = await chat(settings, model, { messages: convo, tools: TOOLS, tool_choice: 'auto', temperature, max_tokens: 8000 }, { signal });
+    await store.addUsage(storyId, model, res.usage);
+    const m = res.choices[0].message || {};
+    const calls = m.tool_calls || [];
+    convo.push({ role: 'assistant', content: m.content ?? null, ...(calls.length ? { tool_calls: calls } : {}) });
+    if (!calls.length) return { final: (m.content || '').trim(), steps: step + 1 };
+    for (const tc of calls) {
+      let args = {}, out;
+      try { args = JSON.parse(tc.function?.arguments || '{}'); } catch { out = 'ERROR: arguments were not valid JSON'; }
+      if (!out) {
+        onEvent({ type: 'tool', name: tc.function?.name, path: args.path });
+        out = await execTool(storyId, tc.function?.name, args, change);
+      }
+      convo.push({ role: 'tool', tool_call_id: tc.id, content: out });
+    }
+  }
+  return { final: '(Stopped after the step limit. Some changes may be incomplete.)', steps: maxSteps };
+}
+
+// One-shot completion without tools.
+export async function complete({ settings, storyId, model, system, messages, temperature = 0.8, max_tokens = 8000, signal, extra = {} }) {
+  const res = await chat(settings, model, { messages: [{ role: 'system', content: system }, ...messages], temperature, max_tokens, ...extra }, { signal });
+  await store.addUsage(storyId, model, res.usage);
+  return (res.choices[0].message?.content || '').trim();
+}
