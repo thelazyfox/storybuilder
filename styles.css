@@ -124,3 +124,10 @@ table.kv { width: 100%; border-collapse: collapse; font-size: 14px; } table.kv t
 .list-row { display: flex; gap: 8px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .list-row > div { flex: 1; }
 .pass { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 44px; gap: 6px; margin-bottom: 6px; }
+
+.import .step { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; }
+.import .step .ic { width: 18px; flex: none; text-align: center; color: var(--mute); padding-top: 2px; }
+.import .step.done .ic { color: var(--ok); } .import .step.error .ic { color: var(--bad); } .import .step.todo { color: var(--mute); }
+.import .spin, .statusbar .spin { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--acc); border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; }
+p.bad { color: var(--bad); }
+a.btn { display: inline-flex; align-items: center; text-decoration: none; }

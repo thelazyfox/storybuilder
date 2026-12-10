@@ -7,7 +7,7 @@ import { exportZip, importZip } from './backup.js';
 import { importVeniceChat } from './veniceimport.js';
 import { DEFAULT_SYSTEM_PROMPT } from './prompts.js';
 
-export const VERSION = '0.1.5';
+export const VERSION = '0.1.6';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const view = $('view');
@@ -143,6 +143,7 @@ async function renderLibrary() {
   view.innerHTML = `
     ${needKey ? `<div class="banner"><span>Add your Venice API key to get started.</span><a class="btn pri" href="#/settings">Settings</a></div>` : ''}
     ${stale ? `<div class="banner"><span>Last backup: ${ago(settings.lastExport)}. Your stories only live on this device.</span><button class="btn" id="expAll">Export all</button></div>` : ''}
+    <div id="importCard"></div>
     <div class="actions"><button class="btn pri" id="newStory">New story</button><label class="btn" style="display:inline-grid;place-items:center">Import Venice chat<input type="file" id="vImp" accept=".txt,.md,.json,text/plain,application/json" hidden></label></div>
     ${rows.join('') || '<div class="empty">No stories yet.</div>'}`;
   $('newStory').onclick = async () => {
@@ -150,17 +151,44 @@ async function renderLibrary() {
     location.hash = `#/s/${s.id}`;
   };
   $('expAll')?.addEventListener('click', exportAll);
-  $('vImp').onchange = async (e) => {
-    const f = e.target.files[0]; if (!f) return;
-    sheet('<h2>Importing</h2><p class="row" style="flex-wrap:nowrap"><span class="spin" style="width:16px;height:16px;border:2px solid var(--acc);border-right-color:transparent;border-radius:50%;animation:spin .8s linear infinite;flex:none"></span><span id="vStat">Starting…</span></p>');
-    try {
-      const story = await importVeniceChat(f, (t) => { const el = $('vStat'); if (el) el.textContent = t; });
-      closeSheet(); location.hash = `#/s/${story.id}/read`;
-    } catch (err) {
-      sheet(`<h2>Import failed</h2><p>${esc(err.message)}</p><button class="btn" id="vOk">OK</button>`, (el) => { el.querySelector('#vOk').onclick = closeSheet; });
-    }
-  };
+  $('vImp').onchange = (e) => { const f = e.target.files[0]; if (f) startImport(f); e.target.value = ''; };
+  paintImport();
 }
+// ---------- Venice import (runs in the background; navigation doesn't stop it) ----------
+const IMPORT_STEPS = { read: 'Read the file', find: 'Find the conversation', model: 'Pick out the outline and prose', create: 'Create the story' };
+let imp = null; // { name, steps: {id: {state, detail}}, error, storyId, done }
+async function startImport(file) {
+  if (imp && !imp.done) return toast('An import is already running.');
+  imp = { name: file.name, steps: {}, done: false };
+  paintImport();
+  const lock = await wakeLock();
+  try {
+    const story = await importVeniceChat(file, (id, state, detail) => { imp.steps[id] = { state, detail }; paintImport(); });
+    imp.storyId = story.id; imp.title = story.title;
+    if (!location.hash.replace(/^#\/?/, '')) render();
+    else toast(`Imported “${story.title}”.`, 5000);
+  } catch (e) {
+    imp.error = e.message;
+  } finally {
+    imp.done = true; lock?.release?.().catch(() => {}); paintImport();
+  }
+}
+function paintImport() {
+  const el = $('importCard'); if (!el) return;
+  if (!imp) { el.innerHTML = ''; return; }
+  const icon = { done: '✓', active: '<span class="spin"></span>', error: '✕' };
+  el.innerHTML = `<div class="card import">
+    <div class="row" style="justify-content:space-between"><h3>Importing ${esc(imp.name)}</h3>${imp.done ? '<button class="link" id="impClose">Close</button>' : ''}</div>
+    ${Object.entries(IMPORT_STEPS).map(([id, label]) => { const st = imp.steps[id]; return `<div class="step ${st?.state || 'todo'}"><span class="ic">${st ? icon[st.state] : '○'}</span><div><div>${label}</div>${st?.detail ? `<div class="muted">${esc(st.detail)}</div>` : ''}</div></div>`; }).join('')}
+    ${imp.error ? `<p class="bad">${esc(imp.error)}</p>` : ''}
+    ${imp.storyId ? `<div class="row" style="margin-top:8px"><a class="btn pri" href="#/s/${esc(imp.storyId)}/read">Open “${esc(imp.title)}”</a></div>` : ''}
+    ${!imp.done ? '<p class="muted" style="margin:8px 0 0">Keep the app open until this finishes. You can browse elsewhere in the app meanwhile.</p>' : ''}</div>`;
+  $('impClose')?.addEventListener('click', () => { imp = null; paintImport(); });
+}
+async function wakeLock() {
+  try { return await navigator.wakeLock?.request('screen'); } catch { return null; }
+}
+
 async function exportAll() {
   const ids = (await store.listStories()).map((s) => s.id);
   if (!ids.length) return toast('Nothing to export.');

@@ -11,9 +11,12 @@ function provider(settings, model) {
   return p;
 }
 
-export async function chat(settings, model, body, { signal } = {}) {
+// With onDelta, the response is streamed and onDelta(textSoFar) is called as
+// content arrives; the return value has the same shape either way.
+export async function chat(settings, model, body, { signal, onDelta } = {}) {
   const p = provider(settings, model);
   const full = { model: model.id, ...body };
+  if (onDelta) { full.stream = true; full.stream_options = { include_usage: true }; }
   if (p.venice) full.venice_parameters = { include_venice_system_prompt: false, ...(body.venice_parameters || {}) };
   let lastErr;
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -30,6 +33,7 @@ export async function chat(settings, model, body, { signal } = {}) {
       await sleep(1500 * (attempt + 1));
       continue;
     }
+    if (r.ok && onDelta && /event-stream/.test(r.headers.get('content-type') || '')) return readStream(r, onDelta);
     const text = await r.text();
     let json = null;
     try { json = JSON.parse(text); } catch { /* not json */ }
@@ -41,6 +45,42 @@ export async function chat(settings, model, body, { signal } = {}) {
     throw lastErr;
   }
   throw lastErr;
+}
+
+async function readStream(r, onDelta) {
+  const reader = r.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '', content = '', usage = null, finish = null;
+  const calls = [];
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let nl;
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
+      if (!line.startsWith('data:')) continue;
+      const data = line.slice(5).trim();
+      if (data === '[DONE]') continue;
+      let j; try { j = JSON.parse(data); } catch { continue; }
+      if (j.error) throw new LLMError(j.error.message || 'Stream error');
+      if (j.usage) usage = j.usage;
+      const ch = j.choices?.[0];
+      if (!ch) continue;
+      if (ch.finish_reason) finish = ch.finish_reason;
+      const d = ch.delta || {};
+      if (d.content) { content += d.content; onDelta(content); }
+      for (const tc of d.tool_calls || []) {
+        const c = (calls[tc.index ?? 0] ||= { id: tc.id, type: 'function', function: { name: '', arguments: '' } });
+        if (tc.id) c.id = tc.id;
+        if (tc.function?.name) c.function.name += tc.function.name;
+        if (tc.function?.arguments) c.function.arguments += tc.function.arguments;
+      }
+    }
+  }
+  const message = { role: 'assistant', content: content || null };
+  if (calls.length) message.tool_calls = calls.filter(Boolean);
+  return { choices: [{ message, finish_reason: finish }], usage };
 }
 
 export async function listModels(p) {

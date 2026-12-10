@@ -19,12 +19,15 @@ async function guard(storyId, fn) {
   const ac = new AbortController();
   running.set(storyId, ac);
   status(storyId, 'Working…', { busy: true });
+  let lock = null;
+  try { lock = await navigator.wakeLock?.request('screen'); } catch { /* unsupported or denied */ }
   try { return await fn(ac.signal); }
   catch (e) {
     if (e.name === 'AbortError') { status(storyId, 'Stopped.', { busy: false }); return; }
     status(storyId, e.message, { busy: false, error: true });
     throw e;
   } finally {
+    lock?.release?.().catch(() => {});
     running.delete(storyId);
     status(storyId, '', { busy: false, done: true });
   }
@@ -76,6 +79,7 @@ export async function send(storyId, text) {
       status(storyId, 'Thinking…', { busy: true });
       const refs = await refsFor(c.story);
       reply = await complete({ settings, storyId, model, signal, temperature: settings.temps.writing,
+        onDelta: (t) => status(storyId, `Replying · ${words(t).toLocaleString()} words`, { busy: true }),
         system: P.ideas(context({ notes: c.notes, refs })), messages: turns });
     } else {
       const issue = c.story.activeIssue ? (await store.issues(storyId)).find((i) => i.id === c.story.activeIssue) : null;
@@ -116,6 +120,7 @@ export async function lockIdea(storyId) {
     if (!log.length) throw new Error('Talk through an idea first.');
     status(storyId, 'Writing the brief…', { busy: true });
     const brief = await complete({ settings, storyId, model, signal, temperature: 0.4,
+      onDelta: (t) => status(storyId, `Writing the brief · ${words(t).toLocaleString()} words`, { busy: true }),
       system: P.lockBrief() + (c.notes ? '\n\n' + context({ notes: c.notes }) : ''),
       messages: [...log, { role: 'user', content: 'Write brief.md for the idea we settled on.' }] });
     const change = store.beginChange(storyId, 'Lock idea');
@@ -132,6 +137,7 @@ export async function draftOutline(storyId) {
     const model = store.stepModel(settings, c.story, 'outline');
     status(storyId, 'Drafting the outline…', { busy: true });
     const outline = await complete({ settings, storyId, model, signal, temperature: 0.7,
+      onDelta: (t) => status(storyId, `Drafting the outline · ${words(t).toLocaleString()} words`, { busy: true }),
       system: P.outlineDraft() + '\n\n' + context({ notes: c.notes, brief: c.brief }),
       messages: [{ role: 'user', content: 'Write the outline.' }] });
     const change = store.beginChange(storyId, 'Draft outline');
@@ -204,7 +210,9 @@ async function jobDraft(settings, job, signal) {
     const c = await load(storyId);
     const sofar = (await store.sectionFiles(storyId)).filter((f) => +f.path.match(/\d+/)[0] < s.n)
       .map((f) => `=== ${f.path} ===\n${f.content.trim()}`).join('\n\n');
+    const label = `Drafting section ${s.n} of ${sections.length}: ${s.title}`;
     const prose = await complete({ settings, storyId, model, signal, temperature: settings.temps.writing, max_tokens: 6000,
+      onDelta: (t) => status(storyId, `${label} · ${words(t).toLocaleString()} words`, { busy: true, progress: [job.i, sections.length] }),
       system: P.draftSection(s.n, s.title, sections.length) + '\n\n' + context({ notes: c.notes, brief: c.brief, outline: c.outline, story: sofar }),
       messages: [{ role: 'user', content: `Write section ${s.n}: ${s.title}` }] });
     const change = store.beginChange(storyId, `Draft section ${s.n}`);

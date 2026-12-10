@@ -137,33 +137,46 @@ function locate(text, phrase, fromEnd) {
   return fromEnd ? h.index + h[0].length : h.index;
 }
 
-export async function importVeniceChat(file, onStatus = () => {}) {
-  onStatus('Reading the file…');
+// onStep(id, state, detail): id is one of read | find | model | create; state is active | done | error.
+export async function importVeniceChat(file, onStep = () => {}) {
+  onStep('read', 'active', file.name);
   const raw = await file.text();
   let json = null, msgs, fileTitle = null;
   try { json = JSON.parse(raw); } catch { /* not JSON: try the text export */ }
   if (json) { msgs = extractMessages(json); fileTitle = titleOf(json); }
   else { const t = parseVeniceText(raw); msgs = t.msgs; fileTitle = t.title; }
-  if (msgs.filter((m) => m.role === 'assistant').length < 1) throw new Error("Couldn't find a conversation in that file.");
+  onStep('read', 'done', `${(raw.length / 1024).toFixed(0)} KB`);
+  onStep('find', 'active');
+  if (msgs.filter((m) => m.role === 'assistant').length < 1) { onStep('find', 'error', 'No conversation found'); throw new Error("Couldn't find a conversation in that file."); }
+  const totalWords = msgs.reduce((n, m) => n + m.text.split(/\s+/).length, 0);
+  onStep('find', 'done', `${msgs.length} messages, ${totalWords.toLocaleString()} words${fileTitle ? ` · “${fileTitle}”` : ''}`);
   const settings = await store.getSettings();
   const model = store.stepModel(settings, null, 'outline');
   const transcript = msgs.map((m, i) => `[#${i}] ${m.role.toUpperCase()}:\n${m.text}`).join('\n\n');
-  onStatus(`Found ${msgs.length} messages. Asking ${model.label} to find the outline and prose…`);
   const sys = PROMPT + (settings.systemPrompt?.trim() ? `\n\nThe author's standing instructions (follow them):\n${settings.systemPrompt.trim()}` : '');
   const base = { messages: [{ role: 'system', content: sys }, { role: 'user', content: transcript }], temperature: 0.1, max_tokens: 12000 };
+  const t0 = Date.now();
+  let got = 0;
+  const tick = setInterval(() => onStep('model', 'active', progressText(model, t0, got)), 1000);
+  onStep('model', 'active', progressText(model, t0, 0));
+  const onDelta = (t) => { got = t.length; };
   let res;
   try {
-    res = await chat(settings, model, { ...base, response_format: { type: 'json_schema', json_schema: { name: 'story_import', strict: true, schema: SCHEMA } } });
-  } catch (e) {
-    if (e.status !== 400) throw e;
-    res = await chat(settings, model, { ...base, response_format: { type: 'json_object' } });
-  }
+    try {
+      res = await chat(settings, model, { ...base, response_format: { type: 'json_schema', json_schema: { name: 'story_import', strict: true, schema: SCHEMA } } }, { onDelta });
+    } catch (e) {
+      if (e.status !== 400) throw e;
+      res = await chat(settings, model, { ...base, response_format: { type: 'json_object' } }, { onDelta });
+    }
+  } catch (e) { clearInterval(tick); onStep('model', 'error', e.message); throw e; }
+  clearInterval(tick);
   let out;
   try { out = JSON.parse((res.choices[0].message?.content || '').replace(/^```(json)?\s*|```\s*$/g, '').trim()); }
-  catch { throw new Error(`${model.label} didn't return a usable result. Try again or pick another Outline model.`); }
-  if (!Array.isArray(out.segments) || !out.segments.length) throw new Error('No finished prose was found in that chat.');
+  catch { onStep('model', 'error', 'Unusable result'); throw new Error(`${model.label} didn't return a usable result. Try again or pick another Outline model.`); }
+  if (!Array.isArray(out.segments) || !out.segments.length) { onStep('model', 'error', 'No prose found'); throw new Error('No finished prose was found in that chat.'); }
+  onStep('model', 'done', `${out.segments.length} sections found in ${Math.round((Date.now() - t0) / 1000)}s`);
 
-  onStatus('Creating the story…');
+  onStep('create', 'active');
   const story = await store.createStory(out.title || fileTitle || 'Imported story');
   const change = store.beginChange(story.id, 'Import from Venice chat');
   let approx = 0;
@@ -188,5 +201,11 @@ export async function importVeniceChat(file, onStatus = () => {}) {
   await store.addChat(story.id, 'system', `Imported from a Venice chat: ${out.segments.length} sections from ${msgs.length} messages.` +
     (outlineCount !== out.segments.length ? ` The outline has ${outlineCount} sections but ${out.segments.length} were imported; ask the agent to line them up before syncing.` : '') +
     (approx ? ` For ${approx} section${approx > 1 ? 's' : ''} the exact start or end couldn't be matched, so the whole message was used; check those in the reader.` : ''));
+  onStep('create', 'done', `“${out.title || 'Imported story'}”${approx ? `, ${approx} section(s) used whole messages` : ''}`);
   return story;
+}
+
+function progressText(model, t0, chars) {
+  const sec = Math.round((Date.now() - t0) / 1000);
+  return `${model.label} · ${sec}s${chars ? ` · receiving (${Math.round(chars / 4).toLocaleString()} tokens)` : ' · reading the chat'}`;
 }

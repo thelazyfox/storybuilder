@@ -107,8 +107,8 @@ export async function runAgent({ settings, storyId, model, system, messages, cha
 }
 
 // One-shot completion without tools.
-export async function complete({ settings, storyId, model, system, messages, temperature = 0.8, max_tokens = 8000, signal, extra = {} }) {
-  const res = await chat(settings, model, { messages: [{ role: 'system', content: system }, ...messages], temperature, max_tokens, ...extra }, { signal });
+export async function complete({ settings, storyId, model, system, messages, temperature = 0.8, max_tokens = 8000, signal, extra = {}, onDelta }) {
+  const res = await chat(settings, model, { messages: [{ role: 'system', content: system }, ...messages], temperature, max_tokens, ...extra }, { signal, onDelta });
   await store.addUsage(storyId, model, res.usage);
   return (res.choices[0].message?.content || '').trim();
 }
