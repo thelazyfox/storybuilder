@@ -22,6 +22,10 @@ A personal Android writing harness for short fiction. The author never edits tex
 - Requests `navigator.storage.persist()` to protect against eviction.
 - The app calls model providers directly from the phone. No backend.
 
+## System prompt
+
+Settings has an editable **system prompt**: the author's standing instructions for every story, sent with every request (drafting, edits, checks, imports). It starts with the no-condensing rules and the adult-fiction framing; **Reset to default** restores them. The app's own mechanics (file layout, tool usage) stay in code so they always match the app. Each story can add its own instructions in `notes.md` (More → Standing instructions).
+
 ## Providers and models
 
 - Providers are OpenAI-compatible endpoints: name, base URL, API key. Venice is preconfigured (`https://api.venice.ai/api/v1`); others (e.g. NanoGPT, Cleus) can be added.

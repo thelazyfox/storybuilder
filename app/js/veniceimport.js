@@ -149,7 +149,8 @@ export async function importVeniceChat(file, onStatus = () => {}) {
   const model = store.stepModel(settings, null, 'outline');
   const transcript = msgs.map((m, i) => `[#${i}] ${m.role.toUpperCase()}:\n${m.text}`).join('\n\n');
   onStatus(`Found ${msgs.length} messages. Asking ${model.label} to find the outline and prose…`);
-  const base = { messages: [{ role: 'system', content: PROMPT }, { role: 'user', content: transcript }], temperature: 0.1, max_tokens: 12000 };
+  const sys = PROMPT + (settings.systemPrompt?.trim() ? `\n\nThe author's standing instructions (follow them):\n${settings.systemPrompt.trim()}` : '');
+  const base = { messages: [{ role: 'system', content: sys }, { role: 'user', content: transcript }], temperature: 0.1, max_tokens: 12000 };
   let res;
   try {
     res = await chat(settings, model, { ...base, response_format: { type: 'json_schema', json_schema: { name: 'story_import', strict: true, schema: SCHEMA } } });

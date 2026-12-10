@@ -5,8 +5,9 @@ import { listModels } from './llm.js';
 import { checkModel } from './modelcheck.js';
 import { exportZip, importZip } from './backup.js';
 import { importVeniceChat } from './veniceimport.js';
+import { DEFAULT_SYSTEM_PROMPT } from './prompts.js';
 
-export const VERSION = '0.1.3';
+export const VERSION = '0.1.4';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const view = $('view');
@@ -465,6 +466,11 @@ async function renderSettings(sub) {
   const s = await store.getSettings();
   view.onclick = null;
   view.innerHTML = `
+    <h2>System prompt</h2>
+    <p class="muted">Your standing instructions, sent with every request for every story. Each story can add its own under More → Standing instructions.</p>
+    <textarea id="sysPrompt" rows="8">${esc(s.systemPrompt)}</textarea>
+    <div class="row" style="margin-top:8px"><button class="btn" id="sysSave">Save</button><button class="btn" id="sysReset">Reset to default</button></div>
+
     <h2>Providers</h2>
     ${s.providers.map((p, i) => `<div class="card"><h3>${esc(p.name)}</h3><div class="muted">${esc(p.baseUrl)}</div>
       <label class="f">API key</label><input type="password" data-key="${i}" value="${esc(p.key)}" autocomplete="off" placeholder="Paste key">
@@ -502,6 +508,8 @@ async function renderSettings(sub) {
     <p class="muted" style="margin-top:24px">Storybuilder ${VERSION}</p>`;
 
   const save = async () => { await store.saveSettings(s); };
+  $('sysSave').onclick = async () => { s.systemPrompt = $('sysPrompt').value; await save(); toast('System prompt saved.'); };
+  $('sysReset').onclick = async () => { if (await confirmSheet('Replace your system prompt with the default?', 'Reset')) { s.systemPrompt = DEFAULT_SYSTEM_PROMPT; await save(); render(); } };
   view.querySelectorAll('[data-key]').forEach((el) => el.onchange = async () => { s.providers[+el.dataset.key].key = el.value.trim(); await save(); toast('Key saved.'); });
   view.querySelectorAll('[data-delprov]').forEach((el) => el.onclick = async () => { s.providers.splice(+el.dataset.delprov, 1); await save(); render(); });
   $('pAdd').onclick = async () => {

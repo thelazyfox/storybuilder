@@ -1,5 +1,6 @@
 // Stories, files, change groups (undo), settings.
 import * as db from './db.js';
+import { DEFAULT_SYSTEM_PROMPT, setSystemPrompt } from './prompts.js';
 
 export const DEFAULT_SETTINGS = {
   providers: [
@@ -27,6 +28,7 @@ export const DEFAULT_SETTINGS = {
     custom: '',
   },
   temps: { writing: 0.8, editing: 0.5, checks: 0.2 },
+  systemPrompt: DEFAULT_SYSTEM_PROMPT,
   historyTurns: 8,
   lastExport: null,
 };
@@ -38,6 +40,7 @@ export async function getSettings() {
   if (settingsCache) return settingsCache;
   const s = await db.kvGet('settings');
   settingsCache = mergeDefaults(s);
+  setSystemPrompt(settingsCache.systemPrompt);
   return settingsCache;
 }
 function mergeDefaults(s) {
@@ -52,6 +55,7 @@ function mergeDefaults(s) {
 }
 export async function saveSettings(s) {
   settingsCache = s;
+  setSystemPrompt(s.systemPrompt);
   await db.kvSet('settings', s);
 }
 
