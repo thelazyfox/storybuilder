@@ -12,8 +12,8 @@ All stories live in the browser's storage on that device. Use **Export all** in 
 
 ## Develop
 
-Plain HTML, CSS and ES modules in `docs/` (the folder GitHub Pages serves); no build step. Serve it locally with any static server, e.g. `python3 -m http.server -d docs`.
+Plain HTML, CSS and ES modules at the repo root, which GitHub Pages serves directly; no build step. Serve it locally with any static server, e.g. `python3 -m http.server`.
 
-GitHub Pages publishes `docs/` from `main` (Settings → Pages → Deploy from a branch → `main` / `docs`). **Bump `VERSION` in `docs/sw.js` on every change** so installed copies pick up the update.
+GitHub Pages publishes the root of `main` (Settings → Pages → Deploy from a branch → `main` / `(root)`). **Bump `VERSION` in `sw.js` on every change** so installed copies pick up the update.
 
-The deployed origin (`thelazyfox.github.io`) must not change: browser storage is tied to it. Data schema changes go through `MIGRATIONS` in `docs/js/db.js`.
+The deployed origin (`thelazyfox.github.io`) must not change: browser storage is tied to it. Data schema changes go through `MIGRATIONS` in `js/db.js`.

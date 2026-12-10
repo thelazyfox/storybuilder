@@ -15,7 +15,7 @@ A personal Android writing harness for short fiction. The author never edits tex
 ## Platform and delivery
 
 - Installable web app (PWA) for Chrome on Android, plain HTML/CSS/JS with no build step.
-- Hosted on GitHub Pages from the `docs/` folder of `thelazyfox/storybuilder` on `main`. The origin must never change: browser storage is tied to it.
+- Hosted on GitHub Pages from the root of `thelazyfox/storybuilder` on `main`. The origin must never change: browser storage is tied to it.
 - Service worker caches the app shell for offline use; an update banner offers "Reload to update" when new code is deployed.
 - All data is stored on the device in IndexedDB. App updates never touch it.
 - Data schema carries a version number with forward migrations, so updates upgrade stored data in place.
