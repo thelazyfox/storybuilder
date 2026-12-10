@@ -5,9 +5,9 @@ import { listModels } from './llm.js';
 import { checkModel } from './modelcheck.js';
 import { exportZip, importZip } from './backup.js';
 import { importVeniceChat } from './veniceimport.js';
-import { DEFAULT_SYSTEM_PROMPT, parseOutline } from './prompts.js';
+import { DEFAULT_SYSTEM_PROMPT, parseOutline, outlineSections } from './prompts.js';
 
-export const VERSION = '0.3.2';
+export const VERSION = '0.3.3';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const view = $('view');
@@ -351,20 +351,17 @@ async function tabOutline(c, resume) {
 function foldDoc(text, { id, file, words = {} }) {
   const state = ls.get(`fold_${id}_${file}`, {});
   const lines = String(text).split('\n');
-  const pre = [], blocks = [];
-  let cur = null;
-  for (const line of lines) {
-    const m = line.match(/^##\s+(.*)$/);
-    if (m) { cur = { title: m[1].trim(), body: [] }; blocks.push(cur); continue; }
-    if (/^#\s+/.test(line) && file === 'characters.md' && !cur) continue; // the "# Characters" heading
-    (cur ? cur.body : pre).push(line);
-  }
+  let starts;
+  if (file === 'outline.md') starts = outlineSections(text).map((x) => ({ line: x.line, title: x.heading, n: x.n }));
+  else starts = lines.map((l, i) => { const m = l.match(/^##\s+(.*)$/); return m ? { line: i, title: m[1].trim() } : null; }).filter(Boolean);
+  const first = starts.length ? starts[0].line : lines.length;
+  let pre = lines.slice(0, first);
+  if (file === 'characters.md') pre = pre.filter((l) => !/^#\s+/.test(l));
   const head = pre.join('\n').trim() ? `<div class="md">${md(pre.join('\n'))}</div>` : '';
-  return head + blocks.map((b, i) => {
-    const n = (b.title.match(/^(\d+)[.):]/) || [])[1];
-    const w = file === 'outline.md' && n && words[+n] != null ? `<span class="muted fold-meta">${words[+n].toLocaleString()} words</span>` : '';
+  return head + starts.map((b, i) => {
+    const body = lines.slice(b.line + 1, i + 1 < starts.length ? starts[i + 1].line : lines.length).join('\n').trim();
+    const w = file === 'outline.md' && b.n && words[b.n] != null ? `<span class="muted fold-meta">${words[b.n].toLocaleString()} words</span>` : '';
     const open = state[i] ?? false;
-    const body = b.body.join('\n').trim();
     return `<details class="fold" data-fold="${i}" data-file-key="${esc(file)}" ${open ? 'open' : ''}><summary><span class="fold-name">${inline(b.title)}</span>${w}</summary><div class="md fold-body">${body ? md(body) : '<p class="muted">Empty.</p>'}</div></details>`;
   }).join('');
 }

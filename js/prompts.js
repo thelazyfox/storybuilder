@@ -179,14 +179,42 @@ export const ISSUE_SCHEMA = {
   },
 };
 
-export function parseOutline(md) {
-  const sections = [];
-  for (const line of (md || '').split('\n')) {
-    const m = line.match(/^##\s+(?:(\d+)[.):]?\s*)?(.*)$/);
-    if (m && !m[1] && /^(characters|cast|dramatis personae)\b/i.test(m[2].trim())) continue;
-    if (m) sections.push({ n: sections.length + 1, title: (m[2] || '').trim() || `Section ${sections.length + 1}` });
+// Find the outline's story sections. The app writes "## N. Title", but outlines from
+// imports or edits may use other shapes ("### 1." under a "## Outline" heading,
+// "Part 1: ...", "**Chapter 2**"), so pick the heading level that carries the
+// numbered sections and ignore meta headings like Characters or Synopsis.
+const META = /^(characters?|cast|dramatis personae|outline|summary|synopsis|premise|logline|themes?|setting|overview|notes?|style|tone|story bible|world)\b/i;
+const NUMWORD = '(?:\\d+|[ivxlc]+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)';
+const NUMBERED = new RegExp(`^(?:\\d+\\s*[.):\\-–—]|(?:part|chapter|section|act|scene|beat)\\s+${NUMWORD}\\b)`, 'i');
+const STRIP = new RegExp(`^(?:(?:part|chapter|section|act|scene|beat)\\s+)?${NUMWORD}\\s*[.):\\-–—]?\\s*`, 'i');
+export function outlineSections(md) {
+  const lines = String(md || '').split('\n');
+  const cands = [];
+  lines.forEach((raw, i) => {
+    const line = raw.trim();
+    let m, level, text;
+    if ((m = line.match(/^(#{1,4})\s+(.*)$/))) { level = m[1].length; text = m[2]; }
+    else if ((m = line.match(/^\*\*(.+?)\*\*\s*:?\s*(.*)$/)) && NUMBERED.test(m[1].trim())) { level = 5; text = m[1].replace(/:\s*$/, '') + (m[2] ? ': ' + m[2] : ''); }
+    else if (NUMBERED.test(line) && /^(part|chapter|section|act|scene)\b/i.test(line)) { level = 6; text = line; }
+    else return;
+    text = text.replace(/\*\*/g, '').trim();
+    cands.push({ i, level, text, numbered: NUMBERED.test(text), meta: META.test(text) });
+  });
+  const score = {};
+  for (const c of cands) if (c.numbered && !c.meta) score[c.level] = (score[c.level] || 0) + 1;
+  let level = null;
+  for (const [l, n] of Object.entries(score)) if (n >= 2 && (level == null || n > score[level] || (n === score[level] && +l < level))) level = +l;
+  if (level == null) {
+    for (const l of [2, 3]) if (cands.some((c) => c.level === l && !c.meta)) { level = l; break; }
   }
-  return sections;
+  if (level == null) return [];
+  return cands.filter((c) => c.level === level && !c.meta).map((c, k) => {
+    const stripped = c.text.replace(STRIP, '').trim();
+    return { n: k + 1, title: stripped || c.text, heading: c.text, line: c.i };
+  });
+}
+export function parseOutline(md) {
+  return outlineSections(md).map(({ n, title }) => ({ n, title }));
 }
 
 // What the draft is written from: the outline plus the cast.
