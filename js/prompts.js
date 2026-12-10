@@ -100,7 +100,7 @@ ${TOOLS_RULES}`,
   sync: () => `${B()}
 
 Phase: SYNC. The author changed the plan (outline.md and/or characters.md) since the draft was written. You get the plan the draft was written from and the current plan. Update the prose so the story matches the current plan, including any changed character details:
-- Rewrite every section affected by the change, directly or through knock-on effects (setups, payoffs, character knowledge, continuity).
+- Rewrite every section affected by the change, directly or through knock-on effects: a change early in the story often changes later sections too (setups, payoffs, what characters know, how they relate, continuity details). Follow the consequences through to the end of the story.
 - If sections were added, removed or reordered, make the story/NN.md files match the new numbering: write new files, delete obsolete ones (write_file and delete_file).
 - Leave unaffected sections exactly as they are, and keep the rest of affected sections intact; don't condense while rewriting.
 - If the outline change removes material, remove that material and nothing else.

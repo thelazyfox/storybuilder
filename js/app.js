@@ -7,7 +7,7 @@ import { exportZip, importZip } from './backup.js';
 import { importVeniceChat } from './veniceimport.js';
 import { DEFAULT_SYSTEM_PROMPT, parseOutline } from './prompts.js';
 
-export const VERSION = '0.3.0';
+export const VERSION = '0.3.1';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const view = $('view');
@@ -393,7 +393,7 @@ async function draftStoryClick(c) {
   const fresh = await wf.load(id);
   if (!fresh.sections.length) {
     if (await confirmSheet('Draft the story from this outline now?', 'Draft story')) act(id, () => wf.draftStory(id));
-  } else if (await confirmSheet('Update the draft to match the current outline? Sections the change affects are rewritten; everything else stays word for word.', 'Draft story')) {
+  } else if (await confirmSheet('Update the draft to match the current outline? The agent rewrites what the change affects, including knock-on effects in later sections, and leaves the rest as it is.', 'Draft story')) {
     act(id, () => wf.syncDraft(id));
   }
 }
