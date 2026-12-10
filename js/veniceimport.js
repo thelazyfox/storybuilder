@@ -154,7 +154,7 @@ export async function importVeniceChat(file, onStep = () => {}) {
   const model = store.stepModel(settings, null, 'outline');
   const transcript = msgs.map((m, i) => `[#${i}] ${m.role.toUpperCase()}:\n${m.text}`).join('\n\n');
   const sys = PROMPT + (settings.systemPrompt?.trim() ? `\n\nThe author's standing instructions (follow them):\n${settings.systemPrompt.trim()}` : '');
-  const base = { messages: [{ role: 'system', content: sys }, { role: 'user', content: transcript }], temperature: 0.1, max_tokens: 32000 };
+  const base = { messages: [{ role: 'system', content: sys }, { role: 'user', content: transcript }], temperature: 0.1 };
   const t0 = Date.now();
   let got = 0, thinking = false;
   const tick = setInterval(() => onStep('model', 'active', progressText(model, t0, got, thinking)), 1000);

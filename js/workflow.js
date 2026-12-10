@@ -211,7 +211,7 @@ async function jobDraft(settings, job, signal) {
     const sofar = (await store.sectionFiles(storyId)).filter((f) => +f.path.match(/\d+/)[0] < s.n)
       .map((f) => `=== ${f.path} ===\n${f.content.trim()}`).join('\n\n');
     const label = `Drafting section ${s.n} of ${sections.length}: ${s.title}`;
-    const prose = await complete({ settings, storyId, model, signal, temperature: settings.temps.writing, max_tokens: 6000,
+    const prose = await complete({ settings, storyId, model, signal, temperature: settings.temps.writing,
       onDelta: (t) => status(storyId, `${label} · ${words(t).toLocaleString()} words`, { busy: true, progress: [job.i, sections.length] }),
       system: P.draftSection(s.n, s.title, sections.length) + '\n\n' + context({ notes: c.notes, brief: c.brief, outline: c.outline, story: sofar }),
       messages: [{ role: 'user', content: `Write section ${s.n}: ${s.title}` }] });
@@ -313,7 +313,7 @@ async function jobChecks(settings, job, signal) {
 async function checkPass(settings, model, storyId, pass, c, ignored, signal) {
   const system = P.check(pass.type, settings.checks.custom, ignored);
   const messages = [{ role: 'system', content: system }, { role: 'user', content: context({ notes: c.notes, brief: c.brief, outline: c.outline, story: c.storyText }) }];
-  const base = { messages, temperature: settings.temps.checks, max_tokens: 16000 };
+  const base = { messages, temperature: settings.temps.checks };
   let res;
   try {
     res = await chat(settings, model, { ...base, response_format: { type: 'json_schema', json_schema: { name: 'issues', strict: true, schema: ISSUE_SCHEMA } } }, { signal });

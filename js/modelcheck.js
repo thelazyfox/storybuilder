@@ -26,7 +26,7 @@ async function loop(settings, model, task, fs, max = 8) {
   const msgs = [{ role: 'system', content: 'You work on story files using the tools. Make changes only with tools. Keep replies short.' }, { role: 'user', content: task }];
   let calls = 0, bad = 0;
   for (let i = 0; i < max; i++) {
-    const r = await chat(settings, model, { messages: msgs, tools: TOOLS, tool_choice: 'auto', temperature: 0.3, max_tokens: 4000 });
+    const r = await chat(settings, model, { messages: msgs, tools: TOOLS, tool_choice: 'auto', temperature: 0.3 });
     const m = r.choices[0].message || {};
     const tcs = m.tool_calls || [];
     msgs.push({ role: 'assistant', content: m.content ?? null, ...(tcs.length ? { tool_calls: tcs } : {}) });
@@ -65,7 +65,7 @@ export async function checkModel(settings, model, onStep = () => {}) {
     return { pass: w >= 300 && !r.bad, detail: `${w} words` };
   });
   await t('JSON report', async () => {
-    const r = await chat(settings, model, { temperature: 0.2, max_tokens: 2000,
+    const r = await chat(settings, model, { temperature: 0.2,
       messages: [{ role: 'system', content: 'Report continuity issues as JSON {"issues":[...]} with file, quote, problem, fix_type ("auto"|"needs_author"), replacement.' },
         { role: 'user', content: Object.entries(SEED).map(([p, t]) => `<file path="${p}">\n${t}\n</file>`).join('\n') }],
       response_format: { type: 'json_schema', json_schema: { name: 'issues', strict: true, schema: ISSUE_SCHEMA } } });

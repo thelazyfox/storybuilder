@@ -1,6 +1,6 @@
 // Tool-calling agent loop over a story's files.
 import * as store from './store.js';
-import { chat } from './llm.js';
+import { chat, LLMError } from './llm.js';
 
 export const PATH_RE = /^(brief|outline|notes)\.md$|^story\/\d{2,3}\.md$/;
 
@@ -87,7 +87,7 @@ export async function execTool(storyId, name, args, change) {
 export async function runAgent({ settings, storyId, model, system, messages, change, temperature = 0.5, maxSteps = 16, onEvent = () => {}, signal }) {
   const convo = [{ role: 'system', content: system }, ...messages];
   for (let step = 0; step < maxSteps; step++) {
-    const res = await chat(settings, model, { messages: convo, tools: TOOLS, tool_choice: 'auto', temperature, max_tokens: 8000 }, { signal });
+    const res = await chat(settings, model, { messages: convo, tools: TOOLS, tool_choice: 'auto', temperature }, { signal });
     await store.addUsage(storyId, model, res.usage);
     const m = res.choices[0].message || {};
     const calls = m.tool_calls || [];
@@ -107,8 +107,9 @@ export async function runAgent({ settings, storyId, model, system, messages, cha
 }
 
 // One-shot completion without tools.
-export async function complete({ settings, storyId, model, system, messages, temperature = 0.8, max_tokens = 8000, signal, extra = {}, onDelta }) {
-  const res = await chat(settings, model, { messages: [{ role: 'system', content: system }, ...messages], temperature, max_tokens, ...extra }, { signal, onDelta });
+export async function complete({ settings, storyId, model, system, messages, temperature = 0.8, signal, extra = {}, onDelta }) {
+  const res = await chat(settings, model, { messages: [{ role: 'system', content: system }, ...messages], temperature, ...extra }, { signal, onDelta });
   await store.addUsage(storyId, model, res.usage);
+  if (res.choices[0].finish_reason === 'length') throw new LLMError(`${model.label} hit its output limit before finishing, so the result was not saved.`);
   return (res.choices[0].message?.content || '').trim();
 }
