@@ -99,6 +99,53 @@ function tidy(res) {
   return res;
 }
 
+// Parse a model's JSON answer and expect a list under `key`. On failure, throw an
+// error whose `details` show why: the finish reason, the parser's message, the
+// text around the point where parsing failed, or the keys that came back.
+export function readJSONList(res, key, who) {
+  const raw = res.choices?.[0]?.message?.content || '';
+  const finish = res.choices?.[0]?.finish_reason || 'unknown';
+  const fail = (summary, lines) => {
+    const e = new LLMError(`${who}: ${summary}`);
+    e.details = [`Expected: JSON object with a "${key}" list`, `Finish reason: ${finish}${finish === 'length' ? ' (hit the output limit)' : ''}`, `Answer length: ${raw.length.toLocaleString()} characters`, ...lines].join('\n');
+    e.raw = raw;
+    throw e;
+  };
+  if (!raw.trim()) fail('the model returned an empty answer.', [res.choices?.[0]?.message?.reasoning_content ? 'It did produce reasoning, but no answer after it.' : '']);
+  const t = stripThinking(raw).replace(/^```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '').trim();
+  let j = null, err = null, body = t;
+  try { j = JSON.parse(t); } catch (e1) {
+    err = e1;
+    const a = t.indexOf('{'), b = t.lastIndexOf('}');
+    if (a >= 0 && b > a) { body = t.slice(a, b + 1); try { j = JSON.parse(body); err = null; } catch (e2) { err = e2; } }
+  }
+  if (err) {
+    const pos = jsonErrorPos(err, body);
+    const lines = [`Parser: ${err.message}`];
+    if (pos != null) {
+      const from = Math.max(0, pos - 160), to = Math.min(body.length, pos + 160);
+      lines.push(`Around character ${pos.toLocaleString()}:`, (from > 0 ? '…' : '') + body.slice(from, pos) + ' ⟦HERE⟧ ' + body.slice(pos, to) + (to < body.length ? '…' : ''));
+    }
+    if (body !== t) lines.push(`(Parsed the part between the first "{" and last "}"; text before it: ${JSON.stringify(t.slice(0, Math.min(80, t.indexOf('{'))))})`);
+    lines.push('Start of answer:', t.slice(0, 300), 'End of answer:', t.slice(-300));
+    fail(finish === 'length' ? 'the answer was cut off before the JSON finished.' : "the answer wasn't valid JSON.", lines);
+  }
+  if (Array.isArray(j?.[key])) return j;
+  // Accept the list under another name if it's the only list in the object.
+  const arrays = j && typeof j === 'object' ? Object.entries(j).filter(([, v]) => Array.isArray(v)) : [];
+  if (arrays.length === 1) return { ...j, [key]: arrays[0][1] };
+  if (Array.isArray(j)) return { [key]: j };
+  fail(`the answer was JSON but not in the expected shape.`, [`Top-level ${Array.isArray(j) ? 'value is a list' : `keys: ${Object.keys(j || {}).join(', ') || '(none)'}`}`, 'Start of answer:', t.slice(0, 400)]);
+}
+function jsonErrorPos(err, text) {
+  const m = String(err.message).match(/position (\d+)/);
+  if (m) return +m[1];
+  const lc = String(err.message).match(/line (\d+) column (\d+)/);
+  if (lc) { const lines = text.split('\n'); let p = 0; for (let i = 0; i < +lc[1] - 1 && i < lines.length; i++) p += lines[i].length + 1; return p + +lc[2] - 1; }
+  if (/end of (json )?input|unterminated/i.test(err.message)) return text.length;
+  return null;
+}
+
 // Parse JSON that may be wrapped in fences or surrounded by stray text.
 export function parseJSONLoose(s) {
   const t = stripThinking(String(s || '')).replace(/^```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '').trim();

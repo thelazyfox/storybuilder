@@ -3,7 +3,7 @@
 // the final outline and which assistant messages hold the finished prose; the
 // prose itself is copied verbatim, never rewritten.
 import * as store from './store.js';
-import { chat, parseJSONLoose } from './llm.js';
+import { chat, parseJSONLoose, readJSONList } from './llm.js';
 import { sectionPath, parseOutline, planOf, normalizeOutline } from './prompts.js';
 import { partsMismatch, alignParts, load } from './workflow.js';
 
@@ -182,12 +182,13 @@ export async function importVeniceChat(file, onStep = () => {}, opts = {}) {
   const answer = res.choices[0].message?.content || '';
   const out = parseJSONLoose(answer);
   if (!out) {
-    const cut = res.choices[0].finish_reason === 'length';
-    const why = !answer.trim() ? 'The model returned an empty answer.' : cut ? 'The answer was cut off before it finished.' : "The answer wasn't valid JSON.";
-    onStep('model', 'error', why);
-    const err = new Error(`${model.label}: ${why} Try again, or set a different Outline model in Settings.`);
-    err.raw = answer; err.finish = res.choices[0].finish_reason;
-    throw err;
+    // readJSONList builds the diagnostics (finish reason, parser message, text around the failure).
+    try { readJSONList(res, 'segments', `Import (${model.label})`); } catch (e) {
+      onStep('model', 'error', e.message.replace(/^[^:]*: /, ''));
+      e.message += ' Try again, or set a different Outline model in Settings.';
+      e.finish = res.choices[0].finish_reason;
+      throw e;
+    }
   }
   if (outlineOnly) out.segments = [];
   else if (!Array.isArray(out.segments) || !out.segments.length) { onStep('model', 'error', 'No prose found'); throw new Error('No finished prose was found in that chat. To bring in just the outline, choose "Outline and characters only".'); }

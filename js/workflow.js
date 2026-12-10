@@ -2,7 +2,7 @@
 import * as store from './store.js';
 import { P, context, fileBlock, parseOutline, sectionPath, planOf, ISSUE_SCHEMA, FIND_SCHEMA, FIX_SCHEMA, humanizePrompt, EDITS_SCHEMA, fileLabel } from './prompts.js';
 import { runAgent, complete, findUnique, PATH_RE, PLAN_FILES, PROSE_FILES, shrinks, words } from './agent.js';
-import { chat, parseJSONLoose } from './llm.js';
+import { chat, parseJSONLoose, readJSONList } from './llm.js';
 import * as db from './db.js';
 
 // ---------- status events and per-story run state ----------
@@ -50,7 +50,8 @@ async function guard(storyId, fn) {
   try { return await fn(ac.signal); }
   catch (e) {
     if (e.name === 'AbortError') { status(storyId, 'Stopped.', { busy: false }); return; }
-    status(storyId, e.message, { busy: false, error: true });
+    status(storyId, e.message, { busy: false, error: true, details: e.details || null });
+    e.shownInStatus = true;
     throw e;
   } finally {
     running.delete(storyId);
@@ -404,8 +405,7 @@ async function jobHumanize(settings, job, signal) {
     try { res = await chat(settings, model, { ...base, response_format: { type: 'json_schema', json_schema: { name: 'edits', strict: true, schema: EDITS_SCHEMA } } }, { signal }); }
     catch (e) { if (e.status !== 400) throw e; res = await chat(settings, model, { ...base, response_format: { type: 'json_object' } }, { signal }); }
     await store.addUsage(storyId, model, res.usage);
-    const j = parseJSONLoose(res.choices[0].message?.content || '');
-    if (!Array.isArray(j?.edits)) throw new Error(`${model.label} returned humanizer edits that weren't valid JSON.`);
+    const j = readJSONList(res, 'edits', `Humanizer (${model.label}), ${fileLabel(path, c.outline)}`);
     const change = store.beginChange(storyId, `Humanizer: ${path}`);
     for (const ed of j.edits) {
       if (!ed?.quote || ed.replacement == null || ed.quote === ed.replacement) continue;
@@ -464,8 +464,7 @@ export async function alignParts(storyId) {
     try { res = await chat(settings, model, { ...base, response_format: { type: 'json_schema', json_schema: { name: 'parts', strict: true, schema: ALIGN_SCHEMA } } }, { signal }); }
     catch (e) { if (e.status !== 400) throw e; res = await chat(settings, model, { ...base, response_format: { type: 'json_object' } }, { signal }); }
     await store.addUsage(storyId, model, res.usage);
-    const j = parseJSONLoose(res.choices[0].message?.content || '');
-    if (!Array.isArray(j?.parts)) throw new Error(`${model.label} didn't return usable section starts.`);
+    const j = readJSONList(res, 'parts', `Line up parts (${model.label})`);
     const starts = secs.map((s) => (j.parts.find((p) => p.section === s.n)?.start || '').trim());
     // Locate each start in order, then cut.
     const cuts = [0];
@@ -613,9 +612,7 @@ async function structured(settings, model, storyId, body, key, schema, signal, o
   try { res = await chat(settings, model, { ...body, response_format: { type: 'json_schema', json_schema: { name: key, strict: true, schema } } }, { signal, onDelta }); }
   catch (e) { if (e.status !== 400) throw e; res = await chat(settings, model, { ...body, response_format: { type: 'json_object' } }, { signal, onDelta }); }
   await store.addUsage(storyId, model, res.usage);
-  const j = parseJSONLoose(res.choices[0].message?.content || '');
-  if (!j || !Array.isArray(j[key])) throw new Error(`${model.label} returned a check result that wasn't valid JSON${res.choices[0].finish_reason === 'length' ? ' (it was cut off)' : ''}.`);
-  return j;
+  return readJSONList(res, key, `${key === 'problems' ? 'Check, find step' : 'Check, fix step'} (${model.label})`);
 }
 
 export async function setIssue(issueId, statusVal) {

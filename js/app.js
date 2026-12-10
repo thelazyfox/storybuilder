@@ -7,7 +7,7 @@ import { exportZip, importZip } from './backup.js';
 import { importVeniceChat } from './veniceimport.js';
 import { DEFAULT_SYSTEM_PROMPT, parseOutline, outlineSections, fileLabel } from './prompts.js';
 
-export const VERSION = '0.4.1';
+export const VERSION = '0.4.2';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const view = $('view');
@@ -75,7 +75,7 @@ function download(blob, name) {
 }
 async function act(storyId, fn) {
   try { await fn(); }
-  catch (e) { if (e.name !== 'AbortError') toast(e.message, 6000); }
+  catch (e) { if (e.name !== 'AbortError' && !(e.shownInStatus && cur.storyId === storyId)) toast(e.message, 6000); }
   finally { if (cur.storyId === storyId) render(); }
 }
 
@@ -84,7 +84,7 @@ let lastStatus = {};
 wf.onStatus((s) => {
   if (s.storyId !== cur.storyId) return;
   const bar = $('statusbar');
-  if (s.error) { lastStatus = { error: s.text }; }
+  if (s.error) { lastStatus = { error: s.text, details: s.details }; }
   else if (s.busy) { lastStatus = { busy: s.text }; }
   else if (s.done) { lastStatus = lastStatus.error ? lastStatus : {}; }
   else if (s.text) { lastStatus = { info: s.text }; }
@@ -99,7 +99,15 @@ function paintStatus() {
   bar.classList.toggle('error', !!st.error);
   $('statusText').innerHTML = text ? (st.busy ? '<span class="row" style="flex-wrap:nowrap"><span class="spin"></span><span>' + esc(text) + '</span></span>' : esc(text)) : '';
   $('stopBtn').textContent = st.busy ? 'Stop' : 'Dismiss';
+  $('detailsBtn').hidden = !(st.error && st.details);
 }
+$('detailsBtn').addEventListener('click', () => {
+  const d = lastStatus.details || '';
+  sheet(`<h2>Error details</h2><p>${esc(lastStatus.error)}</p><pre class="raw">${esc(d)}</pre><div class="row" style="margin-top:10px"><button class="btn" id="errCopy">Copy</button><button class="btn" id="errX">Close</button></div>`, (el) => {
+    el.querySelector('#errX').onclick = closeSheet;
+    el.querySelector('#errCopy').onclick = async () => { try { await navigator.clipboard.writeText(lastStatus.error + '\n\n' + d); toast('Copied.'); } catch { toast("Couldn't copy."); } };
+  });
+});
 $('stopBtn').addEventListener('click', () => {
   if (lastStatus.busy && cur.storyId) wf.stop(cur.storyId).then(() => render());
   else { lastStatus = {}; paintStatus(); }
@@ -185,7 +193,7 @@ async function startImport(file, opts = {}) {
     if (!location.hash.replace(/^#\/?/, '')) render();
     else toast(`Imported “${story.title}”.`, 5000);
   } catch (e) {
-    imp.error = e.message; imp.raw = e.raw ?? null; imp.finish = e.finish ?? null;
+    imp.error = e.message; imp.raw = e.raw ?? null; imp.finish = e.finish ?? null; imp.details = e.details ?? null;
   } finally {
     imp.done = true; lock?.release?.().catch(() => {}); paintImport();
   }
@@ -198,6 +206,7 @@ function paintImport() {
     <div class="row" style="justify-content:space-between"><h3>Importing ${esc(imp.name)}</h3>${imp.done ? '<button class="link" id="impClose">Close</button>' : ''}</div>
     ${Object.entries(IMPORT_STEPS).filter(([id]) => id !== 'align' || imp.steps.align).map(([id, label]) => { if (id === 'model' && imp.outlineOnly) label = 'Pick out the outline'; const st = imp.steps[id]; return `<div class="step ${st?.state || 'todo'}"><span class="ic">${st ? icon[st.state] : '○'}</span><div><div>${label}</div>${st?.detail ? `<div class="muted">${esc(st.detail)}</div>` : ''}</div></div>`; }).join('')}
     ${imp.error ? `<p class="bad">${esc(imp.error)}</p>` : ''}
+    ${imp.details ? `<details open><summary class="muted">Details</summary><pre class="raw">${esc(imp.details)}</pre></details>` : ''}
     ${imp.raw != null ? `<details><summary class="muted">What the model returned (${imp.raw.length.toLocaleString()} characters${imp.finish ? `, finish: ${esc(imp.finish)}` : ''})</summary><pre class="raw">${esc(imp.raw.slice(0, 4000))}${imp.raw.length > 4000 ? '\n…' : ''}</pre></details>` : ''}
     ${imp.storyId ? `<div class="row" style="margin-top:8px"><a class="btn pri" href="#/s/${esc(imp.storyId)}/${imp.outlineOnly ? 'outline' : 'read'}">Open “${esc(imp.title)}”</a></div>` : ''}
     ${!imp.done ? '<p class="muted" style="margin:8px 0 0">Keep the app open until this finishes. You can browse elsewhere in the app meanwhile.</p>' : ''}</div>`;
