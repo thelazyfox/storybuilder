@@ -7,7 +7,7 @@ import { exportZip, importZip } from './backup.js';
 import { importVeniceChat } from './veniceimport.js';
 import { DEFAULT_SYSTEM_PROMPT } from './prompts.js';
 
-export const VERSION = '0.2.3';
+export const VERSION = '0.2.4';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const view = $('view');
@@ -250,7 +250,6 @@ async function tabChat(c, resume) {
     if (oNotes.length) acts.push(`<button class="btn pri sm" id="aONotes" ${dis}>Send ${oNotes.length} outline note${oNotes.length > 1 ? 's' : ''}</button>`);
     if (wf.needsDraft(c)) acts.push(`<button class="btn pri sm" id="aSync" ${dis}>Draft story</button>`);
     if (notes.length) acts.push(`<button class="btn pri sm" id="aNotes" ${dis}>Send ${notes.length} story note${notes.length > 1 ? 's' : ''}</button>`);
-    acts.push(`<button class="btn sm" id="aChecks" ${dis}>Run checks</button>`);
   }
   const hint = {
     ideas: 'Talk through story ideas. When one is settled, lock it in.',
@@ -282,7 +281,6 @@ async function tabChat(c, resume) {
   $('aSync')?.addEventListener('click', () => draftStoryClick(c));
   $('aNotes')?.addEventListener('click', () => act(id, () => wf.sendNotes(id, 'story')));
   $('aONotes')?.addEventListener('click', () => act(id, () => wf.sendNotes(id, 'outline')));
-  $('aChecks')?.addEventListener('click', () => act(id, () => wf.runChecks(id)));
   $('chatLog').onclick = async (e) => {
     const sid = +e.target.dataset.undoSnap; if (!sid) return;
     const newer = (await store.history(id)).filter((h) => h.id > sid).length;
