@@ -95,7 +95,7 @@ Later passes see the text as already fixed by earlier passes.
 ### 5. Read
 A reader view with part headings that mirror the outline (number and section title at the start of each part; can be hidden under Aa), clean typography, adjustable size and spacing, light, dark and sepia themes, remembered reading position, subtle section breaks, no file names.
 
-**Note for agent**: long-press to select a passage, add a note. Notes collect while reading. **Send notes** submits them all as one revision request, each tied to its passage, then runs the check pipeline.
+**Note for agent**: long-press to select a passage, add a note. Pending notes show as highlights on their passages (in the reader and on the Outline tab); tap one to read, edit or remove it until it is sent. Notes collect while reading. **Send notes** submits them all as one revision request, each tied to its passage, then runs the check pipeline.
 
 **Parts stay mirrored with the outline**: one prose file per outline section. If the counts differ (e.g. an import), the Read and Outline tabs show **Line up parts**: the model only identifies where each section's prose begins, and the app splits the existing prose at those points, verifying the text is unchanged. Undoable.
 

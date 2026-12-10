@@ -7,7 +7,7 @@ import { exportZip, importZip } from './backup.js';
 import { importVeniceChat } from './veniceimport.js';
 import { DEFAULT_SYSTEM_PROMPT, parseOutline, outlineSections, fileLabel } from './prompts.js';
 
-export const VERSION = '0.3.5';
+export const VERSION = '0.3.6';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const view = $('view');
@@ -343,7 +343,7 @@ async function tabOutline(c, resume) {
   $('oList')?.addEventListener('click', () => notesSheet(id, 'outline'));
   $('oDraft')?.addEventListener('click', () => draftStoryClick(c));
   bindFolds(id); bindAlign(c);
-  if (c.outline || c.characters) noteSelection(id, 'outline', $('planDoc'), '[data-file]');
+  if (c.outline || c.characters) { noteSelection(id, 'outline', $('planDoc'), '[data-file]'); await showNoteHighlights(id, 'outline', $('planDoc'), '[data-file]'); }
 }
 
 // Outline and characters as foldable blocks: one per "## " heading, header always visible.
@@ -465,7 +465,7 @@ async function tabRead(c, resume) {
   bindAlign(c);
   $('rSend')?.addEventListener('click', () => act(id, () => wf.sendNotes(id, 'story')));
   $('rList')?.addEventListener('click', () => notesSheet(id, 'story'));
-  if ($('reader')) noteSelection(id, 'read', $('reader'), 'section[data-file]');
+  if ($('reader')) { noteSelection(id, 'read', $('reader'), 'section[data-file]'); await showNoteHighlights(id, 'story', $('reader'), 'section[data-file]'); }
 }
 function readerSettings(pref) {
   const save = () => { ls.set('reader', pref); render(); };
@@ -485,10 +485,72 @@ function readerSettings(pref) {
     };
   });
 }
+// Pending notes show as highlights on their passages. Tap one to read, edit or remove it.
+// Matching ignores whitespace, so a note still finds its passage across paragraph breaks.
+function highlightQuote(root, quote, attrs) {
+  const nodes = [];
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n; (n = walker.nextNode());) if (!n.parentElement.closest('summary, h2.part')) nodes.push(n);
+  const map = []; let flat = '';
+  nodes.forEach((n, ni) => { for (let k = 0; k < n.data.length; k++) if (!/\s/.test(n.data[k])) { map.push([ni, k]); flat += n.data[k]; } });
+  const q = quote.replace(/\s+/g, '').replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
+  const i = flat.replace(/[“”]/g, '"').replace(/[‘’]/g, "'").indexOf(q);
+  if (!q || i < 0) return false;
+  const [sn, so] = map[i], [en, eo] = map[i + q.length - 1];
+  for (let ni = en; ni >= sn; ni--) {
+    let node = nodes[ni];
+    const a = ni === sn ? so : 0, b = ni === en ? eo + 1 : node.data.length;
+    if (b <= a || !node.data.slice(a, b).trim()) continue;
+    if (b < node.data.length) node.splitText(b);
+    if (a > 0) node = node.splitText(a);
+    const mark = document.createElement('mark');
+    mark.className = 'note-hl';
+    for (const [k, v] of Object.entries(attrs)) mark.dataset[k] = v;
+    node.parentNode.insertBefore(mark, node); mark.appendChild(node);
+  }
+  return true;
+}
+async function showNoteHighlights(id, scope, container, fileSel) {
+  const notes = scoped(await store.notes(id), scope);
+  for (const n of notes) {
+    const box = [...container.querySelectorAll(fileSel)].find((el) => el.dataset.file === n.file);
+    if (box) highlightQuote(box, n.quote, { note: n.id });
+  }
+  container.querySelectorAll('details.fold').forEach((d) => { if (d.querySelector('mark.note-hl')) d.classList.add('has-note'); });
+  container.addEventListener('click', (e) => {
+    const m = e.target.closest('mark.note-hl');
+    if (!m || String(document.getSelection()).trim()) return;
+    e.preventDefault();
+    editNoteSheet(id, +m.dataset.note);
+  });
+}
+async function editNoteSheet(id, noteId) {
+  const n = (await store.notes(id)).find((x) => x.id === noteId);
+  if (!n) return render();
+  sheet(`<h2>Note for agent</h2><blockquote class="muted" style="font-family:var(--serif)">${esc(n.quote.length > 400 ? n.quote.slice(0, 400) + '…' : n.quote)}</blockquote>
+    <textarea id="noteEdit" rows="4">${esc(n.note)}</textarea>
+    <div class="row" style="margin-top:10px"><button class="btn pri" id="noteUpd">Save</button><button class="btn bad" id="noteDel">Remove note</button><button class="btn" id="noteX">Close</button></div>`, (el) => {
+    el.querySelector('#noteX').onclick = closeSheet;
+    el.querySelector('#noteUpd').onclick = async () => {
+      const t = el.querySelector('#noteEdit').value.trim(); if (!t) return;
+      await store.saveNote({ ...n, note: t }); closeSheet(); toast('Note updated.'); render();
+    };
+    el.querySelector('#noteDel').onclick = async () => { await store.deleteNote(n.id); closeSheet(); toast('Note removed.'); render(); };
+  });
+}
+
 async function notesSheet(id, scope) {
   const notes = scoped(await store.notes(id), scope);
-  sheet(`<h2>${scope === 'outline' ? 'Outline notes' : 'Story notes'} for the agent</h2>${notes.map((n) => `<div class="list-row"><div><div class="muted" style="font-family:var(--serif)">“${esc(n.quote.slice(0, 160))}${n.quote.length > 160 ? '…' : ''}”</div><div>${esc(n.note)}</div></div><button class="btn sm" data-del="${n.id}">Remove</button></div>`).join('') || '<p class="muted">No notes.</p>'}`, (el) => {
-    el.onclick = async (e) => { const d = e.target.dataset.del; if (d) { await store.deleteNote(+d); closeSheet(); render(); notesSheet(id, scope); } };
+  sheet(`<h2>${scope === 'outline' ? 'Outline notes' : 'Story notes'} for the agent</h2>${notes.map((n) => `<div class="list-row"><div data-go="${n.id}" style="cursor:pointer"><div class="muted" style="font-family:var(--serif)">“${esc(n.quote.slice(0, 160))}${n.quote.length > 160 ? '…' : ''}”</div><div>${esc(n.note)}</div></div><button class="btn sm" data-edit="${n.id}">Edit</button></div>`).join('') || '<p class="muted">No notes.</p>'}`, (el) => {
+    el.onclick = async (e) => {
+      const ed = e.target.closest('[data-edit]')?.dataset.edit, go = e.target.closest('[data-go]')?.dataset.go;
+      if (ed) { editNoteSheet(id, +ed); return; }
+      if (go) {
+        closeSheet();
+        const m = view.querySelector(`mark.note-hl[data-note="${go}"]`);
+        if (m) { m.closest('details')?.setAttribute('open', ''); m.scrollIntoView({ block: 'center', behavior: 'smooth' }); m.classList.add('flash'); setTimeout(() => m.classList.remove('flash'), 1200); }
+      }
+    };
   });
 }
 
