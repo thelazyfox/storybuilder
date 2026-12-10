@@ -33,6 +33,7 @@ export function setSystemPrompt(text) { userSystem = text ?? DEFAULT_SYSTEM_PROM
 const B = () => APP_RULES + (userSystem?.trim() ? `\n\nThe author's standing instructions for all stories (always follow them):\n${userSystem.trim()}` : '');
 
 const TOOLS_RULES = `Make changes only with the tools. Never paste file contents or edits into your reply.
+When you talk to the author, name files the way they think of them ("the outline", "the characters", "part 6") rather than by file path.
 Prefer edit_file for targeted changes; use write_file to replace a whole file. Read a file before editing it if its current text isn't in front of you.
 When you're done, reply with one or two sentences saying what you changed.`;
 
@@ -212,6 +213,18 @@ export function outlineSections(md) {
     const stripped = c.text.replace(STRIP, '').trim();
     return { n: k + 1, title: stripped || c.text, heading: c.text, line: c.i };
   });
+}
+// Human names for files, for anything the author sees.
+export function fileLabel(path, outline) {
+  if (path === 'outline.md') return 'Outline';
+  if (path === 'characters.md') return 'Characters';
+  if (path === 'brief.md') return 'Brief';
+  if (path === 'notes.md') return 'Story instructions';
+  const m = String(path).match(/^story\/(\d+)\.md$/);
+  if (!m) return path;
+  const n = +m[1];
+  const t = outline ? parseOutline(outline)[n - 1]?.title : null;
+  return `Part ${n}${t ? ` (${t})` : ''}`;
 }
 export function parseOutline(md) {
   return outlineSections(md).map(({ n, title }) => ({ n, title }));

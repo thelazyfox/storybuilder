@@ -5,9 +5,9 @@ import { listModels } from './llm.js';
 import { checkModel } from './modelcheck.js';
 import { exportZip, importZip } from './backup.js';
 import { importVeniceChat } from './veniceimport.js';
-import { DEFAULT_SYSTEM_PROMPT, parseOutline, outlineSections } from './prompts.js';
+import { DEFAULT_SYSTEM_PROMPT, parseOutline, outlineSections, fileLabel } from './prompts.js';
 
-export const VERSION = '0.3.3';
+export const VERSION = '0.3.4';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const view = $('view');
@@ -259,7 +259,7 @@ async function tabChat(c, resume) {
   }[phase];
   view.innerHTML = `${resume}
     ${issue ? `<div class="banner"><span><b>Discussing an issue:</b> ${esc(issue.problem)}</span><button class="btn sm" id="iDone">Mark resolved</button><button class="btn sm" id="iClose">Stop discussing</button></div>` : ''}
-    <div class="chat" id="chatLog">${log.length ? log.map((m) => m.role === 'assistant' ? `<div class="msg assistant">${md(m.content)}</div>` : m.role === 'report' ? reportHtml(m, snapIds) : `<div class="msg ${m.role}">${esc(m.content)}</div>`).join('') : `<div class="empty">${esc(hint)}</div>`}</div>
+    <div class="chat" id="chatLog">${log.length ? log.map((m) => m.role === 'assistant' ? `<div class="msg assistant">${md(m.content)}</div>` : m.role === 'report' ? reportHtml(m, snapIds, c.outline) : `<div class="msg ${m.role}">${esc(m.content)}</div>`).join('') : `<div class="empty">${esc(hint)}</div>`}</div>
     <div class="chat-pad" style="height:${acts.length ? 140 : 90}px"></div>
     <div class="composer"><div class="wrap">${acts.length ? `<div class="actions">${acts.join('')}</div>` : ''}<div class="in"><textarea id="msgIn" rows="1" placeholder="${esc(issue ? 'How should this be handled?' : hint)}"></textarea><button class="btn pri" id="sendBtn" ${dis}>Send</button></div></div></div>`;
   const ta = $('msgIn');
@@ -291,11 +291,11 @@ async function tabChat(c, resume) {
   $('iDone')?.addEventListener('click', async () => { await wf.setIssue(issue.id, 'fixed'); render(); });
   $('iClose')?.addEventListener('click', async () => { await wf.closeIssueChat(id); render(); });
 }
-function reportHtml(m, snapIds) {
+function reportHtml(m, snapIds, outline) {
   const fmt = (n) => n == null ? '—' : n.toLocaleString();
   const rows = (m.rows || []).map((r) => {
     const what = r.before == null ? `new, ${fmt(r.after)} words` : r.after == null ? `deleted (${fmt(r.before)} words)` : r.before === r.after ? `${fmt(r.after)} words` : `${fmt(r.before)} → ${fmt(r.after)} words`;
-    return `<div class="${r.shrank ? 'shrank' : ''}">${r.shrank ? '⚠ ' : ''}${esc(r.path)}: ${what}${r.shrank ? ` (−${Math.round((1 - r.after / r.before) * 100)}%)` : ''}</div>`;
+    return `<div class="${r.shrank ? 'shrank' : ''}">${r.shrank ? '⚠ ' : ''}${esc(fileLabel(r.path, outline))}: ${what}${r.shrank ? ` (−${Math.round((1 - r.after / r.before) * 100)}%)` : ''}</div>`;
   }).join('');
   const live = snapIds.has(m.snapshotId);
   return `<div class="report">${rows}${live ? `<button class="link" data-undo-snap="${m.snapshotId}">Undo</button>` : '<span class="muted">Undone</span>'}</div>`;
@@ -499,7 +499,7 @@ async function tabIssues(c, resume, issues) {
   const fixed = issues.filter((i) => i.status === 'fixed').reverse();
   const ignored = issues.filter((i) => i.status === 'ignored');
   const busy = wf.isRunning(id);
-  const item = (i, btns) => `<div class="card issue"><div class="row" style="justify-content:space-between"><span class="badge">${esc(i.type)}</span><span class="muted">${esc(i.file)} · ${esc(i.model)}</span></div>
+  const item = (i, btns) => `<div class="card issue"><div class="row" style="justify-content:space-between"><span class="badge">${esc(i.type)}</span><span class="muted">${esc(fileLabel(i.file, c.outline))} · ${esc(i.model)}</span></div>
     <div style="margin-top:6px">${esc(i.problem)}</div><blockquote>${esc(i.quote)}</blockquote>${i.replacement && i.status === 'fixed' ? `<div class="muted">Replaced with: <span style="font-family:var(--serif)">${esc(i.replacement)}</span></div>` : ''}
     ${btns ? `<div class="row" style="margin-top:8px">${btns}</div>` : ''}</div>`;
   view.innerHTML = `${resume}
@@ -537,7 +537,7 @@ async function tabMore(c, resume) {
     <div class="row" style="margin-top:8px"><button class="btn" id="mNotesSave">Save instructions</button></div>
     <h2>History</h2>
     <p class="muted">Every agent change is recorded. Restoring undoes that change and everything after it.</p>
-    <div class="card">${hist.slice(0, 40).map((h, i) => `<div class="list-row"><div><div>${esc(h.label)}</div><div class="muted">${ago(h.ts)} · ${Object.keys(h.files).map(esc).join(', ')}</div></div><button class="btn sm" data-undo="${h.id}" ${busy ? 'disabled' : ''}>${i === 0 ? 'Undo' : 'Restore before'}</button></div>`).join('') || '<p class="muted">No changes yet.</p>'}</div>
+    <div class="card">${hist.slice(0, 40).map((h, i) => `<div class="list-row"><div><div>${esc(h.label)}</div><div class="muted">${ago(h.ts)} · ${Object.keys(h.files).map((f) => esc(fileLabel(f, c.outline))).join(', ')}</div></div><button class="btn sm" data-undo="${h.id}" ${busy ? 'disabled' : ''}>${i === 0 ? 'Undo' : 'Restore before'}</button></div>`).join('') || '<p class="muted">No changes yet.</p>'}</div>
     <h2>Models for this story</h2>
     ${Object.entries(store.STEP_NAMES).map(([k, n]) => `<label class="f">${n}</label><select data-step="${k}">${modelOptions(settings, c.story.models?.[k], { allowDefault: true })}</select>`).join('')}
     <h2>Usage</h2>

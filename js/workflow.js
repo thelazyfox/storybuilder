@@ -1,6 +1,6 @@
 // The story workflow: ideas → brief → outline → draft → checks → read → revise/sync.
 import * as store from './store.js';
-import { P, context, parseOutline, sectionPath, planOf, ISSUE_SCHEMA, humanizePrompt, EDITS_SCHEMA } from './prompts.js';
+import { P, context, parseOutline, sectionPath, planOf, ISSUE_SCHEMA, humanizePrompt, EDITS_SCHEMA, fileLabel } from './prompts.js';
 import { runAgent, complete, findUnique, PATH_RE, shrinks, words } from './agent.js';
 import { chat, parseJSONLoose } from './llm.js';
 import * as db from './db.js';
@@ -64,6 +64,7 @@ export async function load(storyId) {
   const story = await store.getStory(storyId);
   const [brief, outline, notes, characters] = await Promise.all(['brief.md', 'outline.md', 'notes.md', 'characters.md'].map((p) => store.readFile(storyId, p)));
   const sections = await store.sectionFiles(storyId);
+  statusOutline = outline;
   return { story, brief, outline, notes, characters, plan: planOf(outline, characters), sections, storyText: await store.fullStory(storyId) };
 }
 async function refsFor(story) {
@@ -136,9 +137,10 @@ export async function send(storyId, text) {
     return reply;
   });
 }
+let statusOutline = null; // set while an agent runs, for readable status text
 function toolStatus(e) {
   const verbs = { read_file: 'Reading', write_file: 'Writing', edit_file: 'Editing', delete_file: 'Deleting', search: 'Searching', list_files: 'Listing files' };
-  return `${verbs[e.name] || e.name} ${e.path || ''}`.trim() + '…';
+  return `${verbs[e.name] || e.name} ${e.path ? fileLabel(e.path, statusOutline) : ''}`.trim() + '…';
 }
 
 // ---------- ideas → brief → outline ----------
@@ -315,7 +317,8 @@ async function jobNotes(settings, job, signal) {
       system: (outline ? P.outlineNotes() : P.notes()) + '\n\nCurrent files:\n' + context({ notes: c.notes, brief: c.brief, characters: c.characters, outline: c.outline, story: outline ? null : c.storyText }),
       messages: [{ role: 'user', content: `My notes on the ${outline ? 'outline' : 'story'}:\n` + list }],
       onEvent: (e) => status(storyId, toolStatus(e), { busy: true }) });
-    await store.addChat(storyId, 'user', `${outline ? 'Outline' : 'Reader'} notes:\n` + list);
+    const shown = notes.map((n, i) => `${i + 1}. ${fileLabel(n.file, c.outline)}, on "${n.quote}":\n   ${n.note}`).join('\n');
+    await store.addChat(storyId, 'user', `${outline ? 'Outline' : 'Reader'} notes:\n` + shown);
     await store.addChat(storyId, 'assistant', r.final || 'Notes addressed.');
   } finally { await report(storyId, await store.commitChange(change)); }
   for (const n of notes) await store.deleteNote(n.id);
@@ -339,7 +342,7 @@ async function jobHumanize(settings, job, signal) {
   const files = await store.sectionFiles(storyId);
   for (; job.i < files.length; job.i++) {
     const path = files[job.i].path;
-    status(storyId, `Humanizer: part ${job.i + 1} of ${files.length} (${model.label})`, { busy: true, progress: [job.i, files.length] });
+    status(storyId, `Humanizer: ${fileLabel(path, statusOutline)}, ${job.i + 1} of ${files.length} (${model.label})`, { busy: true, progress: [job.i, files.length] });
     const c = await load(storyId);
     const base = { messages: [{ role: 'system', content: humanizePrompt(skill, path) },
       { role: 'user', content: context({ notes: c.notes, characters: c.characters, outline: c.outline, story: c.storyText }) + `\n\nEdit only ${path}.` }], temperature: settings.temps.editing };
