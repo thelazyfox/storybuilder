@@ -41,6 +41,8 @@ export function findUnique(text, needle) {
   return { error: 'text not found' };
 }
 
+function fileBlockLite(path, content) { return `<file path="${path}">\n${content.trim()}\n</file>`; }
+
 // For a failed edit: the paragraph that shares the most words with what the model
 // was looking for, so it can retry without re-reading the whole file.
 function closest(text, needle) {
@@ -90,6 +92,7 @@ export async function execTool(storyId, name, args, change, allow = null) {
         ok++; res.push(`OK: ${tag}applied`);
       });
       if (ok) await store.writeFile(storyId, p, c, change);
+      if (ok && PLAN_FILES.test(p)) return res.join('\n') + `\n${p} saved. Its full current text is below, so there's no need to read it:\n${fileBlockLite(p, c)}`;
       return res.join('\n') + (ok ? `\n${p} saved. The rest of the file is unchanged; no need to re-read it.` : '');
     }
     case 'delete_file':
@@ -148,6 +151,8 @@ export async function runAgent({ settings, storyId, model, system, messages, cha
           out = 'OK';
         } else if (!out && name === 'read_file' && !touched.has(args.path) && (sysText.includes(`<file path="${args.path}">`) || sysText.includes(`=== ${args.path} ===`))) {
           out = `${args.path} is unchanged since this request started; its full current text is already in the prompt above. Use that.`;
+        } else if (!out && name === 'read_file' && touched.has(args.path) && PLAN_FILES.test(args.path || '')) {
+          out = `Your last edit_file result for ${args.path} already shows its full current text. Use that.`;
         } else if (!out && name === 'read_file' && allow === PLAN_FILES && PROSE_FILES.test(args.path || '')) {
           out = 'This step works on the outline and characters only; the prose is not needed.';
         } else if (!out) {
