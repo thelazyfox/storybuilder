@@ -12,7 +12,6 @@ export const TOOLS = [
   fn('write_file', 'Create or completely replace a file with the given content.', { path: str(), content: str() }, ['path', 'content']),
   fn('edit_file', 'Replace one passage in a file. old_text must match exactly one place in the file; include enough surrounding text to make it unique.', { path: str(), old_text: str(), new_text: str() }, ['path', 'old_text', 'new_text']),
   fn('delete_file', 'Delete a story/NN.md file (e.g. when sections are removed).', { path: str() }, ['path']),
-  fn('search', 'Find lines containing text across all files (case-insensitive).', { query: str() }, ['query']),
 ];
 function fn(name, description, properties, required = []) {
   return { type: 'function', function: { name, description, parameters: { type: 'object', properties, required } } };

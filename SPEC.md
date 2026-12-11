@@ -60,7 +60,7 @@ Plus non-file state:
 
 ## Agent
 
-- OpenAI-style tool calling: `list_files`, `read_file`, `write_file`, `edit_file` (exact unique match), `search`.
+- OpenAI-style tool calling: `list_files`, `read_file`, `write_file`, `edit_file` (exact unique match), `delete_file`, `mark_done` (numbered task lists). No search tool: every file's current text is in the prompt.
 - Each request sends: system prompt for the current phase, `notes.md`, `brief.md`, `outline.md`, and the full story when the phase needs it, plus the last few chat turns. Stories have no target length; they run as long as they need (so far 5–6k words, potentially 20–30k), and whole-story context fits comfortably.
 - The agent loop runs until the model stops calling tools or a step limit is hit. Every write or edit goes through the snapshot layer.
 - Progress is saved after every step. Android pauses background tabs, so an interrupted pipeline resumes from its last completed step when the app reopens.
