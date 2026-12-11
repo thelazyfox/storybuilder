@@ -294,6 +294,7 @@ async function jobEdit(settings, job, signal) {
     if (!job.planLocked) {
       if (j.outline?.trim() && j.outline.trim() !== (c.outline || '').trim()) await store.writeFile(storyId, 'outline.md', j.outline.trim() + '\n', change);
       if (j.characters?.trim() && j.characters.trim() !== (c.characters || '').trim()) await store.writeFile(storyId, 'characters.md', j.characters.trim() + '\n', change);
+      failed.push(...await applyEdits(storyId, (j.plan_edits || []).filter((e) => !(e.file === 'outline.md' && j.outline?.trim()) && !(e.file === 'characters.md' && j.characters?.trim())), change));
     }
     if (prose) {
       // Renumber first so edits and rewrites (in new part numbers) land on the right files.
@@ -301,15 +302,20 @@ async function jobEdit(settings, job, signal) {
       if (map.length) await renumberParts(storyId, map, change);
       const rewrites = new Map((j.rewrites || []).filter((r) => r && +r.part > 0 && r.text?.trim()).map((r) => [+r.part, r.text]));
       for (const [n, t] of rewrites) await store.writeFile(storyId, sectionPath(n), cleanProse(t), change);
-      let bad = await applyEdits(storyId, (j.edits || []).filter((e) => !rewrites.has(+e.part)), change);
-      if (bad.length) {
-        const list = [];
-        for (const [i, e] of bad.entries()) list.push(`${i + 1}. part ${e.part}: old_text "${e.old_text}" (${e.error})${closestPara((await store.readFile(storyId, sectionPath(+e.part))) || '', e.old_text)}\n   new_text: "${e.new_text}"`);
-        const j2 = await ask(settings, model, storyId, { ...body, messages: [...messages, { role: 'assistant', content: JSON.stringify(j) }, { role: 'user', content: `Everything else was applied, but these edits didn't match the text:\n${list.join('\n')}\n\nReturn corrected versions of only these edits, with old_text copied exactly from the passage shown. Everything else in the JSON stays empty.` }] },
-          'edits', EDIT_SCHEMA, signal, 'Fixing edits that didn\'t match', 'Edit (retry)');
-        bad = await applyEdits(storyId, j2.edits || [], change);
+      failed.push(...await applyEdits(storyId, (j.edits || []).filter((e) => !rewrites.has(+e.part)), change));
+    }
+    if (failed.length) {
+      // One retry for everything that didn't match, plan and prose together.
+      const list = [];
+      for (const [i, e] of failed.entries()) {
+        const path = e.file || sectionPath(+e.part);
+        list.push(`${i + 1}. ${e.file ? 'plan_edits, file ' + e.file : 'edits, part ' + e.part}: old_text "${e.old_text}" (${e.error})${closestPara((await store.readFile(storyId, path)) || '', e.old_text)}\n   new_text: "${e.new_text}"`);
       }
-      failed.push(...bad);
+      const j2 = await ask(settings, model, storyId, { ...body, messages: [...messages, { role: 'assistant', content: JSON.stringify(j) }, { role: 'user', content: `Everything else was applied, but these edits didn't match the text:\n${list.join('\n')}\n\nReturn corrected versions of only these edits (in plan_edits or edits, as before), with old_text copied exactly from the passage shown. Everything else stays empty.` }] },
+        'edits', EDIT_SCHEMA, signal, 'Fixing edits that didn\'t match', 'Edit (retry)');
+      failed.length = 0;
+      if (!job.planLocked) failed.push(...await applyEdits(storyId, j2.plan_edits || [], change));
+      if (prose) failed.push(...await applyEdits(storyId, j2.edits || [], change));
     }
   } finally { await report(storyId, await store.commitChange(change)); }
   await finishEdit(settings, { ...job, reply, failed });
@@ -319,11 +325,15 @@ async function jobEdit(settings, job, signal) {
 async function applyEdits(storyId, edits, change) {
   const bad = [];
   const byPart = new Map();
-  for (const e of edits) if (e && +e.part > 0 && e.old_text) (byPart.get(+e.part) || byPart.set(+e.part, []).get(+e.part)).push(e);
-  for (const [n, list] of byPart) {
-    const path = sectionPath(n);
+  const keyOf = (e) => (e.file ? (['outline.md', 'characters.md'].includes(e.file) ? e.file : null) : +e.part > 0 ? sectionPath(+e.part) : null);
+  for (const e of edits) {
+    const k = e && e.old_text ? keyOf(e) : null;
+    if (k) (byPart.get(k) || byPart.set(k, []).get(k)).push(e);
+    else if (e?.old_text) bad.push({ ...e, error: 'unknown file or part' });
+  }
+  for (const [path, list] of byPart) {
     const cur = await store.readFile(storyId, path);
-    if (cur == null) { bad.push(...list.map((e) => ({ ...e, error: 'that part has no prose file' }))); continue; }
+    if (cur == null) { bad.push(...list.map((e) => ({ ...e, error: "that file doesn't exist" }))); continue; }
     let text = cur;
     for (const e of list) {
       const hit = findUnique(text, e.old_text);
@@ -407,7 +417,7 @@ async function finishEdit(settings, job) {
   const ok = !job.failed.length;
   if (!ok) {
     await store.addChat(storyId, 'system', `${job.failed.length} edit${job.failed.length === 1 ? '' : 's'} couldn't be applied because the text didn't match:\n` +
-      job.failed.map((f) => `- ${fileLabel(sectionPath(f.part), c.outline)}: "${f.old_text.slice(0, 120)}" → "${String(f.new_text || '').slice(0, 200)}"`).join('\n') +
+      job.failed.map((f) => `- ${fileLabel(f.file || sectionPath(f.part), c.outline)}: "${f.old_text.slice(0, 120)}" → "${String(f.new_text || '').slice(0, 200)}"`).join('\n') +
       (job.noteIds ? '\nThe notes are kept; send them again to finish.' : job.issueIds ? '\nThe issues stay in Pending; resolve them again to finish.' : ''));
   }
   // The prose now follows the plan if this run reconciled it (notes, issues, sync).

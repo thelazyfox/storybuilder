@@ -62,7 +62,7 @@ Plus non-file state:
 
 Every edit (chat, reader notes, outline notes, issue directions, Draft story on an existing draft) is **one request** with everything in front of the model: brief, characters, outline, the full story (left out for outline notes), and the request. There is no tool-calling loop. The model answers with one JSON object:
 - `reply`: the answer, or what it changed.
-- `outline`, `characters`: the complete new file text if it changes, else empty. (Empty when updating a draft to the outline, which doesn't change the plan.)
+- `plan_edits`: `{file, old_text, new_text}` targeted changes to outline.md or characters.md. `outline`, `characters`: the complete new file, only when nearly all of it changes. The prompt tells the model to output only what changes and never repeat unchanged text. (Plan fields are empty when updating a draft to the outline.)
 - `part_map`: when parts are added, removed or reordered, the old file each new part continues from (0 = new). The app renumbers the prose files.
 - `edits`: `{part, old_text, new_text}` targeted prose changes; `rewrites`: `{part, text}` whole-part replacements (new parts, or parts that mostly change).
 

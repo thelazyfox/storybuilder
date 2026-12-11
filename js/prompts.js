@@ -157,16 +157,17 @@ ${({
     sync: 'The plan (outline/characters) changed since the prose was written. Change the prose to match the current plan, including knock-on effects in other parts.',
   })[source]}
 
-You don't edit files directly. Answer with one JSON object containing every change; the app applies it:
+You don't edit files directly. Answer with one JSON object containing every change; the app applies it.
+OUTPUT ONLY WHAT CHANGES. Never repeat text that stays the same: no unchanged sections, parts or files. Fields with nothing to change stay empty.
 - reply: what you'd say to the author: the answer to their question, or one or two sentences on what you changed.
-- outline: ${planLocked ? 'always "" (the plan is not changed here).' : 'the COMPLETE new text of outline.md if it changes, or "" if not. Copy every line you are not changing exactly; never condense, summarize or drop beats unless asked to remove them. Keep the "## N. Title" part headings.'}
-- characters: ${planLocked ? 'always "".' : 'the complete new text of characters.md if it changes, or "" if not, with the same rules.'}
+- plan_edits: ${planLocked ? 'always [] (the plan is not changed here).' : 'targeted changes to the outline and characters, each {file: "outline.md" or "characters.md", old_text, new_text}. old_text is copied exactly from the file and matches one place (a line, a beat, or a whole "## N." section if the whole section changes). To add something, include the neighbouring line in old_text and keep it in new_text. To remove something, leave it out of new_text. Never condense or drop beats you weren\'t asked to change.'}
+- outline, characters: ${planLocked ? 'always "".' : '"" unless nearly the whole file changes; only then the complete new file text (keep the "## N. Title" part headings).'}
 ${proseAllowed && hasProse ? `- part_map: only if parts are added, removed or reordered relative to the prose files (story/01.md is part 1, and so on): one entry per part of the NEW outline, in order, giving the story file number it continues from, or 0 for a brand-new part. Otherwise []. Example: inserting a new part 3 into 5 parts gives [1,2,0,3,4,5]. Prose changes below use the NEW part numbers.
-- edits: targeted prose changes, each {part, old_text, new_text}. old_text must be copied exactly from that part's current text (in the story shown above; for a renumbered part, the file it continues from) and match exactly one place; include enough surrounding words. Use these for local changes.
-- rewrites: whole-part replacements, each {part, text}: the COMPLETE new prose of that part. Only for a new part or when most of a part changes. Keep everything the request doesn't ask you to change.${source === 'chat' ? '\nOnly change prose if the author asked for a change to the story text; an outline-only request leaves the prose alone (the author redrafts with the Draft story button).' : ''}
+- edits: targeted prose changes, each {part, old_text, new_text}. old_text is copied exactly from that part's current text (for a renumbered part, the file it continues from) and matches one place; include just enough surrounding words to make it unique.
+- rewrites: whole-part replacements, each {part, text}: the complete new prose of that part. Only for a brand-new part, or when most of a part changes.${source === 'chat' ? '\nOnly change prose if the author asked for a change to the story text; an outline-only request leaves the prose alone (the author redrafts with the Draft story button).' : ''}
 Never condense or summarize prose; removals only when asked. Prose only: no headings, notes or commentary in prose text.` : '- part_map, edits, rewrites: always [] (the prose is not changed here).'}
 
-Respond only with JSON: {"reply":"...","outline":"","characters":"","part_map":[],"edits":[{"part":2,"old_text":"...","new_text":"..."}],"rewrites":[]}`,
+Respond only with JSON: {"reply":"...","plan_edits":[{"file":"outline.md","old_text":"...","new_text":"..."}],"outline":"","characters":"","part_map":[],"edits":[{"part":2,"old_text":"...","new_text":"..."}],"rewrites":[]}`,
 
   // A structural review of the plan alone, run before the prose checks.
   checkOutline: (ignored, cap) => `${B()}
@@ -209,9 +210,10 @@ function checkFocus(type, custom) {
   }[type] || type;
 }
 export const EDIT_SCHEMA = {
-  type: 'object', additionalProperties: false, required: ['reply', 'outline', 'characters', 'part_map', 'edits', 'rewrites'],
+  type: 'object', additionalProperties: false, required: ['reply', 'plan_edits', 'outline', 'characters', 'part_map', 'edits', 'rewrites'],
   properties: {
     reply: { type: 'string' }, outline: { type: 'string' }, characters: { type: 'string' },
+    plan_edits: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['file', 'old_text', 'new_text'], properties: { file: { type: 'string' }, old_text: { type: 'string' }, new_text: { type: 'string' } } } },
     part_map: { type: 'array', items: { type: 'integer' } },
     edits: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['part', 'old_text', 'new_text'], properties: { part: { type: 'integer' }, old_text: { type: 'string' }, new_text: { type: 'string' } } } },
     rewrites: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['part', 'text'], properties: { part: { type: 'integer' }, text: { type: 'string' } } } },
