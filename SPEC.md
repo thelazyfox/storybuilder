@@ -87,7 +87,7 @@ On demand only: **Run humanizer** on the Issues tab. A fiction adaptation of the
 ### 4. Checks
 A **pipeline** is a list of passes. Each pass has a check type (structural, continuity, or custom prompt) and a model; the pipeline repeats N times. One tap runs it all.
 
-**Outline check first** (on by default): before any prose pass, one structural review of the outline, characters and brief. If it finds problems, they go to Open issues (labelled Outline, type "outline structure"), the prose checks are skipped, and chat says to fix the outline and Draft story again. A plan that passed is remembered and not re-checked until it changes.
+**Outline check first** (on by default): before any prose pass, one structural review of the outline, characters and brief. If it finds problems, they go to Open issues (labelled Outline, type "outline structure"), the prose checks are skipped, and chat says to fix the outline and Draft story again. A plan that passed is remembered and not re-checked until it changes. **Check outline** on the Issues tab runs this review on its own, any time (also before any prose exists), and always re-checks.
 
 Each pass reports at most **50 issues** (Settings → Most issues reported per pass), most important first; later passes catch the rest. Each pass:
 1. One request with the full story, outline, characters and brief returns structured issues: `{file, quote, problem, fix_type: auto | needs_author, replacement}`. Problems spanning parts are reported once per passage; problems that point at no passage (a missing beat) have an empty file and go to Open issues. Elapsed time and tokens stream in the status bar. (A find-then-fix split was tried and dropped: the second round of thinking made checks slower overall.)

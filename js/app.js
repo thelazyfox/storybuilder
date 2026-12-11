@@ -7,7 +7,7 @@ import { exportZip, importZip } from './backup.js';
 import { importVeniceChat } from './veniceimport.js';
 import { DEFAULT_SYSTEM_PROMPT, parseOutline, outlineSections, fileLabel } from './prompts.js';
 
-export const VERSION = '0.5.1';
+export const VERSION = '0.5.2';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const view = $('view');
@@ -611,7 +611,7 @@ async function tabIssues(c, resume, issues) {
     <div style="margin-top:6px">${esc(i.problem)}</div>${i.quote ? `<blockquote>${esc(i.quote)}</blockquote>` : ''}${i.note ? `<div class="issue-note"><b>Your note:</b> ${esc(i.note)}</div>` : ''}${i.replacement && i.status === 'fixed' ? `<div class="muted">Replaced with: <span style="font-family:var(--serif)">${esc(i.replacement)}</span></div>` : ''}
     ${btns ? `<div class="row" style="margin-top:8px">${btns}</div>` : ''}</div>`;
   view.innerHTML = `${resume}
-    <div class="actions"><button class="btn pri sm" id="iRun" ${busy || !c.sections.length ? 'disabled' : ''}>Run checks</button><button class="btn sm" id="iHum" ${busy || !c.sections.length ? 'disabled' : ''}>Run humanizer</button></div>
+    <div class="actions"><button class="btn pri sm" id="iRun" ${busy || !c.sections.length ? 'disabled' : ''}>Run checks</button><button class="btn sm" id="iOut" ${busy || !c.outline?.trim() ? 'disabled' : ''}>Check outline</button><button class="btn sm" id="iHum" ${busy || !c.sections.length ? 'disabled' : ''}>Run humanizer</button></div>
     <h2>Open (${open.length})</h2>
     ${open.length ? '<p class="muted">Add a note to say how to handle an issue; it moves to Pending. Resolve them all in one run.</p>' : ''}
     ${open.map((i) => item(i, `<button class="btn pri sm" data-note="${i.id}">Add note</button><button class="btn sm" data-disc="${i.id}">Discuss</button><button class="btn sm" data-fix="${i.id}">Resolved</button><button class="btn sm" data-ign="${i.id}">Ignore</button>`)).join('') || '<p class="muted">Nothing needs you.</p>'}
@@ -622,6 +622,7 @@ async function tabIssues(c, resume, issues) {
     <details class="card"><summary>Ignored (${ignored.length})</summary><div style="margin-top:10px">${ignored.map((i) => item(i, `<button class="btn sm" data-reopen="${i.id}">Reopen</button>`)).join('') || '<p class="muted">None.</p>'}</div></details>`;
   $('iRun').onclick = () => act(id, () => wf.runChecks(id));
   $('iHum').onclick = () => act(id, () => wf.runHumanizer(id));
+  $('iOut').onclick = () => act(id, () => wf.checkOutline(id));
   if ($('iResolve')) $('iResolve').onclick = () => act(id, () => wf.resolvePending(id));
   view.onclick = async (e) => {
     const d = e.target.dataset;

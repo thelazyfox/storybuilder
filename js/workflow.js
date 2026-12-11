@@ -189,6 +189,14 @@ export async function runChecks(storyId) {
   await store.saveJob({ storyId, type: 'checks', passes, i: 0, fixed: 0, flagged: 0 });
   return runJob(storyId);
 }
+export async function checkOutline(storyId) {
+  const c = await load(storyId);
+  if (!c.outline?.trim()) throw new Error('There is no outline to check yet.');
+  const settings = await store.getSettings();
+  if (!settings.checks.passes.length && !settings.models.length) throw new Error('No model configured.');
+  await store.saveJob({ storyId, type: 'outlineCheck', passes: settings.checks.passes.length ? settings.checks.passes : [{ type: 'structural', model: settings.models[0].key }], force: true });
+  return runJob(storyId);
+}
 export async function runHumanizer(storyId) {
   if (!(await store.sectionFiles(storyId)).length) throw new Error('There is no prose to humanize yet.');
   await store.saveJob({ storyId, type: 'humanize', i: 0, fixed: 0, held: 0 });
@@ -220,6 +228,7 @@ export async function runJob(storyId) {
       else if (job.type === 'checks') await jobChecks(settings, job, signal);
       else if (['edit', 'sync', 'notes', 'issues'].includes(job.type)) { if (await jobEdit(settings, job, signal) === 'stop') job.then = null; }
       else if (job.type === 'humanize') await jobHumanize(settings, job, signal);
+      else if (job.type === 'outlineCheck') await outlineCheck(settings, job, signal);
       // Older saved jobs may still say 'humanize'; the humanizer only runs on demand now.
       if ((job.then === 'checks' || job.then === 'humanize') && settings.checks.passes.length) {
         const passes = [];
@@ -583,7 +592,7 @@ async function outlineCheck(settings, job, signal) {
   const c = await load(storyId);
   if (!c.outline.trim()) return true;
   // Skip when this exact plan already passed.
-  if (c.story.outlineCheckedOk === c.plan) return true;
+  if (!job.force && c.story.outlineCheckedOk === c.plan) return true;
   const pass = job.passes.find((p) => p.type === 'structural') || job.passes[0];
   const model = { ...(store.modelByKey(settings, pass.model) || settings.models[0]), step: 'checks' };
   const existing = await store.issues(storyId);
@@ -603,7 +612,7 @@ async function outlineCheck(settings, job, signal) {
   const story = await store.getStory(storyId);
   if (!problems.length) {
     story.outlineCheckedOk = c.plan; await store.saveStory(story);
-    await store.addChat(storyId, 'system', 'Outline check: no structural problems. Checking the prose…');
+    await store.addChat(storyId, 'system', job.force ? 'Outline check: no structural problems.' : 'Outline check: no structural problems. Checking the prose…');
     return true;
   }
   const known = new Set(existing.map((i) => i.fp));
@@ -616,7 +625,7 @@ async function outlineCheck(settings, job, signal) {
     await store.saveIssue({ storyId, file: 'outline.md', quote: '', problem: text, type: 'outline structure', model: model.label, ts: Date.now(), fp, status: 'open' });
     added++;
   }
-  await store.addChat(storyId, 'system', `Outline check found ${problems.length} structural problem${problems.length === 1 ? '' : 's'} in the plan${added < problems.length ? ` (${problems.length - added} already in Issues)` : ''}, so the prose checks were skipped. They're in Issues. Fix the outline (notes on the Outline tab, or ask in chat), then Draft story again.`);
+  await store.addChat(storyId, 'system', `Outline check found ${problems.length} structural problem${problems.length === 1 ? '' : 's'} in the plan${added < problems.length ? ` (${problems.length - added} already in Issues)` : ''}${job.force ? '' : ', so the prose checks were skipped'}. They're in Issues: add a note to each and resolve them, or fix the outline in chat${c.sections.length ? ', then Draft story again' : ''}.`);
   return false;
 }
 
