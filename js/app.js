@@ -7,7 +7,7 @@ import { exportZip, importZip } from './backup.js';
 import { importVeniceChat } from './veniceimport.js';
 import { DEFAULT_SYSTEM_PROMPT, parseOutline, outlineSections, fileLabel } from './prompts.js';
 
-export const VERSION = '0.4.14';
+export const VERSION = '0.4.16';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const view = $('view');
@@ -296,7 +296,7 @@ async function tabChat(c, resume) {
   }[phase];
   view.innerHTML = `${resume}
     ${issue ? `<div class="banner"><span><b>Discussing an issue:</b> ${esc(issue.problem)}</span><button class="btn sm" id="iDone">Mark resolved</button><button class="btn sm" id="iClose">Stop discussing</button></div>` : ''}
-    <div class="chat" id="chatLog">${log.length ? log.map((m) => m.role === 'assistant' ? `<div class="msg assistant">${md(m.content)}</div>` : m.role === 'report' ? reportHtml(m, snapIds, c.outline) : `<div class="msg ${m.role}">${esc(m.content)}</div>`).join('') : `<div class="empty">${esc(hint)}</div>`}</div>
+    <div class="chat" id="chatLog">${log.length ? log.map((m) => m.role === 'assistant' ? `<div class="msg assistant">${md(m.content)}</div>` : m.role === 'report' ? reportHtml(m, snapIds, c.outline) : m.role === 'trace' ? `<details class="trace"><summary>${m.steps} step${m.steps === 1 ? '' : 's'}: what the agent did</summary><pre class="raw">${esc(m.content)}</pre></details>` : `<div class="msg ${m.role}">${esc(m.content)}</div>`).join('') : `<div class="empty">${esc(hint)}</div>`}</div>
     <div class="chat-status" id="chatStatus" hidden></div>
     <div class="chat-pad" style="height:${acts.length ? 140 : 90}px"></div>
     <div class="composer"><div class="wrap">${acts.length ? `<div class="actions">${acts.join('')}</div>` : ''}<div class="in"><textarea id="msgIn" rows="1" placeholder="${esc(issue ? 'How should this be handled?' : hint)}"></textarea><button class="btn pri" id="sendBtn" ${dis}>Send</button></div></div></div>`;

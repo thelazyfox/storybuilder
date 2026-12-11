@@ -110,7 +110,7 @@ export async function execTool(storyId, name, args, change, allow = null) {
 }
 
 export const MARK_DONE = fn('mark_done', 'Record that numbered items from the task list are fully finished. Call it as soon as each item is done.', { items: { type: 'array', items: { type: 'integer' } } }, ['items']);
-const ITEMS_RULE = '\n\nThe task is a numbered list. As soon as you finish an item, call mark_done with its number, so the work can be picked up correctly if it is split across requests.';
+const ITEMS_RULE = '\n\nThe task is a numbered list. When you finish items, call mark_done with their numbers in the same reply as the edits that finish them (not as a separate reply), so the work can be picked up correctly if it is split across requests.';
 
 // Run the loop until the model stops calling tools. Returns the final reply text.
 // The work runs in requests of up to `maxSteps` tool steps. If one runs out, a new
@@ -120,19 +120,24 @@ const ITEMS_RULE = '\n\nThe task is a numbered list. As soon as you finish an it
 export async function runAgent({ settings, storyId, model, system, messages, change, temperature = 0.5, maxSteps = 16, onEvent = () => {}, signal, allow = null, items = false }) {
   const sys = typeof system === 'function' ? system : async () => system;
   const tools = items ? [...TOOLS, MARK_DONE] : TOOLS;
-  const done = new Set(), log = [];
+  const done = new Set(), log = [], trace = [];
   let step = 0;
+  const finish = async (r) => { if (trace.length) await store.addChat(storyId, 'trace', trace.join('\n'), { steps: step }); return r; };
   for (let round = 1; ; round++) {
-    const convo = [{ role: 'system', content: (await sys()) + (items ? ITEMS_RULE : '') }, ...messages];
+    const sysText = await sys();
+    const convo = [{ role: 'system', content: sysText + (items ? ITEMS_RULE : '') }, ...messages];
     if (round > 1) convo.push({ role: 'user', content: progressNote(done, log, items) });
     let progress = 0;
+    const touched = new Set(); // files changed in this request; others are exactly as shown in the prompt
     for (let k = 0; k < maxSteps; k++, step++) {
       const res = await chat(settings, model, { messages: convo, tools, tool_choice: 'auto', temperature }, { signal });
       await store.addUsage(storyId, model, res.usage);
       const m = res.choices[0].message || {};
       const calls = m.tool_calls || [];
       convo.push({ role: 'assistant', content: m.content ?? null, ...(calls.length ? { tool_calls: calls } : {}) });
-      if (!calls.length) return { final: (m.content || '').trim(), steps: step + 1 };
+      if (!calls.length) { step++; trace.push(`${step}. reply`); return finish({ final: (m.content || '').trim(), steps: step }); }
+      const think = res.usage?.completion_tokens_details?.reasoning_tokens;
+      const line = [];
       for (const tc of calls) {
         const name = tc.function?.name;
         let args = {}, out;
@@ -141,16 +146,24 @@ export async function runAgent({ settings, storyId, model, system, messages, cha
           const nums = (Array.isArray(args.items) ? args.items : []).map(Number).filter((n) => n > 0);
           nums.forEach((n) => done.add(n)); progress += nums.length;
           out = 'OK';
+        } else if (!out && name === 'read_file' && !touched.has(args.path) && (sysText.includes(`<file path="${args.path}">`) || sysText.includes(`=== ${args.path} ===`))) {
+          out = `${args.path} is unchanged since this request started; its full current text is already in the prompt above. Use that.`;
+        } else if (!out && name === 'read_file' && allow === PLAN_FILES && PROSE_FILES.test(args.path || '')) {
+          out = 'This step works on the outline and characters only; the prose is not needed.';
         } else if (!out) {
+          if (/^(write_file|edit_file|delete_file)$/.test(name)) touched.add(args.path);
           onEvent({ type: 'tool', name, path: args.path, query: args.query, step: step + 1 });
           out = await execTool(storyId, name, args, change, allow);
           if (/^(write_file|edit_file|delete_file)$/.test(name) && !/^ERROR/.test(out)) { progress++; log.push(describeEdit(name, args)); }
         }
         convo.push({ role: 'tool', tool_call_id: tc.id, content: out });
+        line.push(`${name}${args.path ? ' ' + args.path : ''}${Array.isArray(args.edits) ? ` (${args.edits.length} edits)` : ''}${name === 'mark_done' ? ' ' + JSON.stringify(args.items) : ''} → ${String(out).split('\n')[0].slice(0, 120)}`);
       }
+      trace.push(`${step + 1}. ${line.join(' | ')}${think ? ` (thinking ${think} tokens)` : ''}`);
     }
+    trace.push(`— request ${round} used its ${maxSteps} steps —`);
     // A whole request with no edits and no finished items is stuck, not busy.
-    if (!progress) return { final: 'Stopped before finishing: it stopped making changes.', steps: step, incomplete: true, reason: 'it stopped making changes' };
+    if (!progress) return finish({ final: 'Stopped before finishing: it stopped making changes.', steps: step, incomplete: true, reason: 'it stopped making changes' });
   }
 }
 
