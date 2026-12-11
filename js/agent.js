@@ -1,6 +1,6 @@
 // Tool-calling agent loop over a story's files.
 import * as store from './store.js';
-import { chat, LLMError } from './llm.js';
+import { chat, LLMError, usageLines } from './llm.js';
 
 export const PATH_RE = /^(brief|characters|outline|notes)\.md$|^story\/\d{2,3}\.md$/;
 export const PLAN_FILES = /^(outline|characters)\.md$/;
@@ -115,6 +115,10 @@ export async function runAgent({ settings, storyId, model, system, messages, cha
 export async function complete({ settings, storyId, model, system, messages, temperature = 0.8, signal, extra = {}, onDelta }) {
   const res = await chat(settings, model, { messages: [{ role: 'system', content: system }, ...messages], temperature, ...extra }, { signal, onDelta });
   await store.addUsage(storyId, model, res.usage);
-  if (res.choices[0].finish_reason === 'length') throw new LLMError(`${model.label} hit its output limit before finishing, so the result was not saved.`);
+  if (res.choices[0].finish_reason === 'length') {
+    const e = new LLMError(`${model.label} hit its output limit before finishing, so the result was not saved.`);
+    e.details = [`Model: ${model.label}${model.step ? ` (step: ${model.step}, thinking: ${settings.thinking?.[model.step] || 'default'})` : ''}`, `Output limit sent: ${settings.maxOutputTokens ? settings.maxOutputTokens.toLocaleString() + ' tokens (Settings → Max output tokens)' : 'none'}`, ...usageLines(res)].join('\n');
+    throw e;
+  }
   return (res.choices[0].message?.content || '').trim();
 }

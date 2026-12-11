@@ -60,7 +60,7 @@ export async function chat(settings, model, body, { signal, onDelta } = {}) {
 async function readStream(r, onDelta) {
   const reader = r.body.getReader();
   const dec = new TextDecoder();
-  let buf = '', content = '', usage = null, finish = null;
+  let buf = '', content = '', usage = null, finish = null, reasoningChars = 0;
   const calls = [];
   for (;;) {
     const { value, done } = await reader.read();
@@ -80,7 +80,7 @@ async function readStream(r, onDelta) {
       if (ch.finish_reason) finish = ch.finish_reason;
       const d = ch.delta || {};
       if (d.content) { content += d.content; onDelta(content); }
-      else if (d.reasoning_content || d.reasoning) onDelta(content, true);
+      else if (d.reasoning_content || d.reasoning) { reasoningChars += String(d.reasoning_content || d.reasoning).length; onDelta(content, true); }
       for (const tc of d.tool_calls || []) {
         const c = (calls[tc.index ?? 0] ||= { id: tc.id, type: 'function', function: { name: '', arguments: '' } });
         if (tc.id) c.id = tc.id;
@@ -91,7 +91,7 @@ async function readStream(r, onDelta) {
   }
   const message = { role: 'assistant', content: content || null };
   if (calls.length) message.tool_calls = calls.filter(Boolean);
-  return tidy({ choices: [{ message, finish_reason: finish }], usage });
+  return tidy({ choices: [{ message, finish_reason: finish }], usage, reasoningChars });
 }
 
 // Reasoning models can put their thinking in the content inside <think> tags.
@@ -105,6 +105,19 @@ function tidy(res) {
   return res;
 }
 
+// Where the output budget went: thinking vs. answer. Used in error details.
+export function usageLines(res) {
+  const u = res.usage || {};
+  const out = u.completion_tokens, think = u.completion_tokens_details?.reasoning_tokens;
+  const answer = res.choices?.[0]?.message?.content || '';
+  const lines = [];
+  if (out != null) lines.push(`Output tokens: ${out.toLocaleString()}${think != null ? ` (thinking ${think.toLocaleString()}, answer ${(out - think).toLocaleString()})` : ''}`);
+  else if (res.reasoningChars) lines.push(`Thinking: about ${Math.round(res.reasoningChars / 4).toLocaleString()} tokens`);
+  if (u.prompt_tokens != null) lines.push(`Input tokens: ${u.prompt_tokens.toLocaleString()}`);
+  lines.push(`Answer: about ${Math.round(answer.length / 4).toLocaleString()} tokens (${answer.split(/\s+/).filter(Boolean).length.toLocaleString()} words)`);
+  return lines;
+}
+
 // Parse a model's JSON answer and expect a list under `key`. On failure, throw an
 // error whose `details` show why: the finish reason, the parser's message, the
 // text around the point where parsing failed, or the keys that came back.
@@ -113,7 +126,7 @@ export function readJSONList(res, key, who) {
   const finish = res.choices?.[0]?.finish_reason || 'unknown';
   const fail = (summary, lines) => {
     const e = new LLMError(`${who}: ${summary}`);
-    e.details = [`Expected: JSON object with a "${key}" list`, `Finish reason: ${finish}${finish === 'length' ? ' (hit the output limit)' : ''}`, `Answer length: ${raw.length.toLocaleString()} characters`, ...lines].join('\n');
+    e.details = [`Expected: JSON object with a "${key}" list`, `Finish reason: ${finish}${finish === 'length' ? ' (hit the output limit)' : ''}`, `Answer length: ${raw.length.toLocaleString()} characters`, ...usageLines(res), ...lines].join('\n');
     e.raw = raw;
     throw e;
   };
