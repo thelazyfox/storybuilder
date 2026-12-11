@@ -24,7 +24,7 @@ export async function chat(settings, model, body, { signal, onDelta } = {}) {
   if (effort && effort !== 'default') full.reasoning_effort = effort;
   if (p.venice) full.venice_parameters = { include_venice_system_prompt: false, strip_thinking_response: true, ...(body.venice_parameters || {}) };
   let lastErr;
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 4; attempt++) {
     let r;
     try {
       r = await fetch(p.baseUrl.replace(/\/$/, '') + '/chat/completions', {
@@ -38,7 +38,18 @@ export async function chat(settings, model, body, { signal, onDelta } = {}) {
       await sleep(1500 * (attempt + 1));
       continue;
     }
-    if (r.ok && onDelta && /event-stream/.test(r.headers.get('content-type') || '')) return readStream(r, onDelta);
+    if (r.ok && onDelta && /event-stream/.test(r.headers.get('content-type') || '')) {
+      // A stream can break partway (the provider drops it, or reports an error mid-stream).
+      // That's transient: start the request again rather than failing the whole step.
+      try { return await readStream(r, onDelta); }
+      catch (e) {
+        if (e.name === 'AbortError' || signal?.aborted) throw e;
+        lastErr = e instanceof LLMError ? e : new LLMError(`${p.name}: the connection dropped mid-answer (${e.message})`);
+        lastErr.message = `${lastErr.message} (after ${attempt + 1} attempt${attempt ? 's' : ''})`;
+        await sleep(2000 * (attempt + 1));
+        continue;
+      }
+    }
     const text = await r.text();
     let json = null;
     try { json = JSON.parse(text); } catch { /* not json */ }
@@ -73,7 +84,7 @@ async function readStream(r, onDelta) {
       const data = line.slice(5).trim();
       if (data === '[DONE]') continue;
       let j; try { j = JSON.parse(data); } catch { continue; }
-      if (j.error) throw new LLMError(j.error.message || 'Stream error');
+      if (j.error) throw new LLMError('Provider error mid-answer: ' + (j.error.message || 'stream error'));
       if (j.usage) usage = j.usage;
       const ch = j.choices?.[0];
       if (!ch) continue;
@@ -89,6 +100,8 @@ async function readStream(r, onDelta) {
       }
     }
   }
+  // No finish reason means the stream was cut off rather than finished.
+  if (!finish) throw new LLMError('The provider ended the answer early (no finish signal)');
   const message = { role: 'assistant', content: content || null };
   if (calls.length) message.tool_calls = calls.filter(Boolean);
   return tidy({ choices: [{ message, finish_reason: finish }], usage, reasoningChars });
