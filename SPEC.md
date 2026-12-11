@@ -53,7 +53,7 @@ Plus non-file state:
 
 - **References**: other stories in the library used as source material (full text is sent).
 - **Snapshots**: a copy of each changed file before every agent edit, grouped per agent action. "Undo last change" restores the most recent group; a history list allows restoring any earlier one.
-- **Issues**: structured check findings with status `open`, `fixed`, `ignored`.
+- **Issues**: structured check findings with status `open`, `pending` (the author added a note saying how to handle it), `fixed`, `ignored`.
 - **Reader notes**: passages selected in the reader with the author's note on each.
 - **Sync marker**: the outline version the draft was last synced to.
 - **Chat log**: kept for display only; requests use just the most recent turns.
@@ -92,6 +92,8 @@ Each pass reports at most **50 issues** (Settings → Most issues reported per p
 3. Adds `needs_author` issues to **Open issues**, deduplicated against existing open and ignored issues.
 
 Later passes see the text as already fixed by earlier passes.
+
+**Issue notes**: on any open issue, **Add note** says how to handle it and moves it to **Pending** (edit or remove the note there). **Resolve N pending** runs one job the same way as reader notes: step 1 decides whether the directions change the outline/characters and edits them (plan files only); step 2 updates the prose to resolve every issue and match any plan change, including knock-on effects (prose files only). Then the issues are marked resolved and the draft is marked in sync. It does not run checks afterwards.
 
 **Open issues** list: tapping an issue opens a chat turn with the issue and passage preloaded; the author gives instructions; resolving it marks it fixed. **Ignore** marks it ignored, and later passes don't raise it again.
 

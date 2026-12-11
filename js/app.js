@@ -7,7 +7,7 @@ import { exportZip, importZip } from './backup.js';
 import { importVeniceChat } from './veniceimport.js';
 import { DEFAULT_SYSTEM_PROMPT, parseOutline, outlineSections, fileLabel } from './prompts.js';
 
-export const VERSION = '0.4.7';
+export const VERSION = '0.4.8';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const view = $('view');
@@ -598,23 +598,41 @@ async function notesSheet(id, scope) {
 async function tabIssues(c, resume, issues) {
   const id = c.story.id;
   const open = issues.filter((i) => i.status === 'open');
+  const pending = issues.filter((i) => i.status === 'pending');
   const fixed = issues.filter((i) => i.status === 'fixed').reverse();
   const ignored = issues.filter((i) => i.status === 'ignored');
   const busy = wf.isRunning(id);
   const item = (i, btns) => `<div class="card issue"><div class="row" style="justify-content:space-between"><span class="badge">${esc(i.type)}</span><span class="muted">${esc(i.file ? fileLabel(i.file, c.outline) : 'Whole story')} · ${esc(i.model)}</span></div>
-    <div style="margin-top:6px">${esc(i.problem)}</div>${i.quote ? `<blockquote>${esc(i.quote)}</blockquote>` : ''}${i.replacement && i.status === 'fixed' ? `<div class="muted">Replaced with: <span style="font-family:var(--serif)">${esc(i.replacement)}</span></div>` : ''}
+    <div style="margin-top:6px">${esc(i.problem)}</div>${i.quote ? `<blockquote>${esc(i.quote)}</blockquote>` : ''}${i.note ? `<div class="issue-note"><b>Your note:</b> ${esc(i.note)}</div>` : ''}${i.replacement && i.status === 'fixed' ? `<div class="muted">Replaced with: <span style="font-family:var(--serif)">${esc(i.replacement)}</span></div>` : ''}
     ${btns ? `<div class="row" style="margin-top:8px">${btns}</div>` : ''}</div>`;
   view.innerHTML = `${resume}
     <div class="actions"><button class="btn pri sm" id="iRun" ${busy || !c.sections.length ? 'disabled' : ''}>Run checks</button><button class="btn sm" id="iHum" ${busy || !c.sections.length ? 'disabled' : ''}>Run humanizer</button></div>
     <h2>Open (${open.length})</h2>
-    ${open.map((i) => item(i, `<button class="btn pri sm" data-disc="${i.id}">Discuss</button><button class="btn sm" data-fix="${i.id}">Resolved</button><button class="btn sm" data-ign="${i.id}">Ignore</button>`)).join('') || '<p class="muted">Nothing needs you.</p>'}
+    ${open.length ? '<p class="muted">Add a note to say how to handle an issue; it moves to Pending. Resolve them all in one run.</p>' : ''}
+    ${open.map((i) => item(i, `<button class="btn pri sm" data-note="${i.id}">Add note</button><button class="btn sm" data-disc="${i.id}">Discuss</button><button class="btn sm" data-fix="${i.id}">Resolved</button><button class="btn sm" data-ign="${i.id}">Ignore</button>`)).join('') || '<p class="muted">Nothing needs you.</p>'}
+    <h2>Pending (${pending.length})</h2>
+    ${pending.length ? `<div class="actions"><button class="btn pri sm" id="iResolve" ${busy ? 'disabled' : ''}>Resolve ${pending.length} pending</button></div>` : ''}
+    ${pending.map((i) => item(i, `<button class="btn sm" data-note="${i.id}">Edit note</button><button class="btn sm" data-unnote="${i.id}">Remove note</button>`)).join('') || '<p class="muted">No notes yet.</p>'}
     <details class="card"><summary>Fixed automatically and resolved (${fixed.length})</summary><div style="margin-top:10px">${fixed.map((i) => item(i, '')).join('') || '<p class="muted">None yet.</p>'}</div></details>
     <details class="card"><summary>Ignored (${ignored.length})</summary><div style="margin-top:10px">${ignored.map((i) => item(i, `<button class="btn sm" data-reopen="${i.id}">Reopen</button>`)).join('') || '<p class="muted">None.</p>'}</div></details>`;
   $('iRun').onclick = () => act(id, () => wf.runChecks(id));
   $('iHum').onclick = () => act(id, () => wf.runHumanizer(id));
+  if ($('iResolve')) $('iResolve').onclick = () => act(id, () => wf.resolvePending(id));
   view.onclick = async (e) => {
     const d = e.target.dataset;
-    if (d.disc) { await wf.openIssueChat(id, +d.disc); location.hash = `#/s/${id}/chat`; }
+    if (d.note) {
+      const it = issues.find((x) => x.id === +d.note);
+      sheet(`<h2>How should this be handled?</h2><p class="muted">${esc(it.problem)}</p><textarea id="inote" rows="5" placeholder="e.g. Keep her answer but move it after the storm.">${esc(it.note || '')}</textarea><div class="row" style="margin-top:10px"><button class="btn pri" id="inSave">Save</button><button class="btn" id="inX">Cancel</button></div>`, (el) => {
+        const ta = el.querySelector('#inote'); ta.focus();
+        el.querySelector('#inX').onclick = closeSheet;
+        el.querySelector('#inSave').onclick = async () => {
+          const note = ta.value.trim(); if (!note) return;
+          await store.saveIssue({ ...it, note, status: 'pending' }); closeSheet(); render();
+        };
+      });
+    }
+    else if (d.unnote) { const it = issues.find((x) => x.id === +d.unnote); const { note, ...rest } = it; await store.saveIssue({ ...rest, status: 'open' }); render(); }
+    else if (d.disc) { await wf.openIssueChat(id, +d.disc); location.hash = `#/s/${id}/chat`; }
     else if (d.fix) { await wf.setIssue(+d.fix, 'fixed'); render(); }
     else if (d.ign) { await wf.setIssue(+d.ign, 'ignored'); render(); }
     else if (d.reopen) { await wf.setIssue(+d.reopen, 'open'); render(); }

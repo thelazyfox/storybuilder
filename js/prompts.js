@@ -112,15 +112,15 @@ ${TOOLS_RULES}`,
 Phase: READER NOTES. The author read the story and left notes on specific passages. Address every note. A note may need changes beyond its passage; make those too.
 ${TOOLS_RULES}`,
 
-  notesPlan: () => `${B()}
+  notesPlan: (issues) => `${B()}
 
-Phase: READER NOTES, step 1 of 2 (the plan). The author left notes on passages of the prose. Before anyone touches the prose, decide whether any note changes the plan: what happens, in what order, who is involved, what characters are like or know. If so, update outline.md and/or characters.md to reflect it, with targeted edits, keeping everything else as it is. A note that only concerns how a passage is written (wording, description, detail, pacing within a beat) does not change the plan; leave the plan alone for those. You can only change outline.md and characters.md in this step; the prose is updated in step 2.
+Phase: ${issues ? "ISSUE DIRECTIONS, step 1 of 2 (the plan). A review flagged issues and the author wrote a direction for each saying how to resolve it; follow the author's direction, which takes precedence over the review's suggestion" : 'READER NOTES, step 1 of 2 (the plan). The author left notes on passages of the prose'}. Before anyone touches the prose, decide whether any note changes the plan: what happens, in what order, who is involved, what characters are like or know. If so, update outline.md and/or characters.md to reflect it, with targeted edits, keeping everything else as it is. A note that only concerns how a passage is written (wording, description, detail, pacing within a beat) does not change the plan; leave the plan alone for those. You can only change outline.md and characters.md in this step; the prose is updated in step 2.
 ${TOOLS_RULES}
 If nothing in the plan needs to change, make no edits and reply "No plan changes."`,
 
-  notesProse: (planChanged) => `${B()}
+  notesProse: (planChanged, issues) => `${B()}
 
-Phase: READER NOTES, step 2 of 2 (the prose). Address every note in the prose.${planChanged ? ' The plan (outline and/or characters) was updated in step 1: bring the prose in line with the current plan as well, including knock-on effects in later parts, following the consequences through to the end of the story.' : ''} A note may need changes beyond its passage; make those too. Leave parts that nothing affects as they are. You can only change the prose files in this step.
+Phase: ${issues ? "ISSUE DIRECTIONS, step 2 of 2 (the prose). Resolve every issue in the prose the way the author's direction says" : 'READER NOTES, step 2 of 2 (the prose). Address every note in the prose'}.${planChanged ? ' The plan (outline and/or characters) was updated in step 1: bring the prose in line with the current plan as well, including knock-on effects in later parts, following the consequences through to the end of the story.' : ''} A note may need changes beyond its passage; make those too. Leave parts that nothing affects as they are. You can only change the prose files in this step.
 ${TOOLS_RULES}`,
 
   outlineNotes: () => `${B()}
