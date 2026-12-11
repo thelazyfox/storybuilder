@@ -133,28 +133,17 @@ ${TOOLS_RULES}`,
 Phase: ISSUE. A check flagged an issue that needs the author's direction. Discuss it if the author asks questions; when they give direction, make the fix.
 ${TOOLS_RULES}`,
 
-  // Checks run in two steps. Find: read the whole story and list problems briefly.
-  // Fix: one request per affected part turns each problem into exact passages.
-  checkFind: (type, custom, ignored) => `${B()}
+  check: (type, custom, ignored) => `${B()}
 
 You are reviewing the whole story. Focus: ${checkFocus(type, custom)}
-This is the FIND step: list the problems only. Do not quote passages or write fixes; a later step does that part by part.
-Report real problems only; an empty list is a fine answer. For each problem:
-- parts: the part numbers it involves (story/03.md is part 3). Include every part a fix would have to touch.
-- problem: what is wrong and what should change, in one or two sentences, specific enough that someone looking only at those parts can fix it.
-- fix_type: "auto" if it can be fixed confidently with local wording changes, without the author's input and without cutting content; "needs_author" if it needs a creative decision or you're unsure.
-${ignored.length ? '\nThe author has chosen to ignore these; do not report them again:\n' + ignored.map((i) => `- ${i.problem}`).join('\n') : ''}
-Respond only with JSON: {"problems":[{"parts":[3],"problem":"...","fix_type":"auto"}]}`,
-
-  checkFix: (type, custom, path) => `${B()}
-
-You are fixing problems a review found in ${path}. Focus of the review: ${checkFocus(type, custom)}
-The outline, characters and the neighbouring parts' edges are there for context. For each problem listed, return:
-- problem: its number from the list
-- quote: an exact, verbatim passage from ${path} (copied character for character, a sentence up to a paragraph) that the fix replaces, or for a needs_author problem the passage the author should look at
-- replacement: for an auto problem, the exact text to replace the quote with (no cutting of content; follow the author's standing instructions); for a needs_author problem, an empty string
-A problem may need more than one passage changed; return one entry per passage. If a problem turns out not to apply to this part, leave it out.
-Respond only with JSON: {"fixes":[{"problem":1,"quote":"...","replacement":"..."}]}`,
+Report real problems only; an empty list is a fine answer. Problems that span parts count. For each issue:
+- file: the story/NN.md file the fix goes in (for a problem that touches several parts, one issue per passage); an empty string if it points at no single passage (e.g. a missing beat)
+- quote: an exact, verbatim passage from that file (copy it character for character, a sentence up to a paragraph) that the fix replaces; an empty string if file is empty
+- problem: what is wrong, briefly
+- fix_type: "auto" if you can fix it confidently with a local replacement of the quote, without the author's input and without cutting content; "needs_author" if it needs a creative decision, touches many places, or you're unsure
+- replacement: for "auto", the exact text to replace the quote with (follow the author's standing instructions); for "needs_author", an empty string
+${ignored.length ? '\nThe author has chosen to ignore these; do not report them again:\n' + ignored.map((i) => `- ${i.file ? i.file + ': ' : ''}${i.problem}`).join('\n') : ''}
+Respond only with JSON: {"issues":[{"file":"story/03.md","quote":"...","problem":"...","fix_type":"auto","replacement":"..."}]}`,
 };
 
 // The Humanizer skill, adapted for fiction (skills/humanizer/FICTION.md, MIT), applied
@@ -185,17 +174,6 @@ function checkFocus(type, custom) {
     custom: custom || 'Anything the author would want fixed.',
   }[type] || type;
 }
-export const FIND_SCHEMA = {
-  type: 'object', additionalProperties: false, required: ['problems'],
-  properties: { problems: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['parts', 'problem', 'fix_type'],
-    properties: { parts: { type: 'array', items: { type: 'integer' } }, problem: { type: 'string' }, fix_type: { type: 'string', enum: ['auto', 'needs_author'] } } } } },
-};
-export const FIX_SCHEMA = {
-  type: 'object', additionalProperties: false, required: ['fixes'],
-  properties: { fixes: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['problem', 'quote', 'replacement'],
-    properties: { problem: { type: 'integer' }, quote: { type: 'string' }, replacement: { type: 'string' } } } } },
-};
-
 export const ISSUE_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['issues'],
   properties: {
