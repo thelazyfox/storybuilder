@@ -33,6 +33,7 @@ Settings has an editable **system prompt**: the author's standing instructions f
 - **My models**: a short curated list. Every model picker shows only this list. The full provider catalog (`GET /models`) appears only on an "Add model" screen, with search.
 - **Tool check on add**: adding a model runs a short tool-calling test (read, multi-step edit, long write, JSON schema). Models that fail are marked *text-only* and are never used for steps that edit files.
 - Initial list: `deepseek-v4-1-flash-1017-uncensored` (verified: all tool tests pass), `abliteration-abliterated-model-large-v2`, `qwen-3-6-plus`.
+- **Thinking level per step** (Ideas, Outline, Draft, Revise, Sync, Notes, Checks, Humanizer): Model's default (sends nothing; the default), None, Low, Medium, High, Max, sent as `reasoning_effort`. A model that rejects a level gets an error naming the setting.
 - **Per-step model settings** (global defaults, overridable per story): Ideas, Outline, Draft, Revise, Sync, Notes. Checks take a list of models (see Checks).
 - Show token usage and estimated cost per turn and per story, using prices from the provider's model list where available.
 

@@ -19,6 +19,7 @@ export const DEFAULT_SETTINGS = {
     sync: 'venice:deepseek-v4-1-flash-1017-uncensored',
     notes: 'venice:deepseek-v4-1-flash-1017-uncensored',
   },
+  thinking: { ideas: 'default', outline: 'default', draft: 'default', revise: 'default', sync: 'default', notes: 'default', checks: 'default', humanizer: 'default' },
   checks: {
     passes: [
       { type: 'structural', model: 'venice:deepseek-v4-1-flash-1017-uncensored' },
@@ -36,6 +37,9 @@ export const DEFAULT_SETTINGS = {
 };
 
 export const STEP_NAMES = { ideas: 'Ideas', outline: 'Outline', draft: 'Draft', revise: 'Revise', sync: 'Draft story (updating a draft)', notes: 'Reader notes' };
+// Thinking level per step. 'default' sends nothing, so each model uses its provider default.
+export const THINKING_STEPS = { ...STEP_NAMES, checks: 'Checks', humanizer: 'Humanizer' };
+export const THINKING_LEVELS = { default: "Model's default", none: 'None', low: 'Low', medium: 'Medium', high: 'High', max: 'Max' };
 
 let settingsCache = null;
 export async function getSettings() {
@@ -55,6 +59,7 @@ function mergeDefaults(s) {
     checks: { ...d.checks, ...(s.checks || {}) },
     temps: { ...d.temps, ...(s.temps || {}) },
     humanizer: { ...d.humanizer, ...(s.humanizer || {}) },
+    thinking: { ...d.thinking, ...(s.thinking || {}) },
   };
 }
 export async function saveSettings(s) {
@@ -68,7 +73,8 @@ export function modelByKey(settings, key) {
 }
 export function stepModel(settings, story, step) {
   const key = story?.models?.[step] || settings.steps[step];
-  return modelByKey(settings, key) || settings.models[0] || null;
+  const m = modelByKey(settings, key) || settings.models[0] || null;
+  return m && { ...m, step };
 }
 
 // ---------- stories ----------

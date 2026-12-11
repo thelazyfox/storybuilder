@@ -389,7 +389,7 @@ async function humanizerSkill(settings) {
 async function jobHumanize(settings, job, signal) {
   const { storyId } = job;
   const skill = await humanizerSkill(settings);
-  const model = store.modelByKey(settings, settings.humanizer.model) || settings.models[0];
+  const model = { ...(store.modelByKey(settings, settings.humanizer.model) || settings.models[0]), step: 'humanizer' };
   const files = await store.sectionFiles(storyId);
   const c = await load(storyId);
   job.done = job.done || [];
@@ -510,7 +510,7 @@ async function jobChecks(settings, job, signal) {
   const { storyId } = job;
   for (; job.i < job.passes.length; job.i++) {
     const pass = job.passes[job.i];
-    const model = store.modelByKey(settings, pass.model) || settings.models[0];
+    const model = { ...(store.modelByKey(settings, pass.model) || settings.models[0]), step: 'checks' };
     const label = `Check ${job.i + 1} of ${job.passes.length}: ${pass.type} (${model.label})`;
     const c = await load(storyId);
     const existing = await store.issues(storyId);

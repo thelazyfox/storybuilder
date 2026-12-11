@@ -7,7 +7,7 @@ import { exportZip, importZip } from './backup.js';
 import { importVeniceChat } from './veniceimport.js';
 import { DEFAULT_SYSTEM_PROMPT, parseOutline, outlineSections, fileLabel } from './prompts.js';
 
-export const VERSION = '0.4.4';
+export const VERSION = '0.4.5';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const view = $('view');
@@ -656,6 +656,7 @@ async function tabMore(c, resume) {
     const ch = store.beginChange(id, 'Standing instructions');
     await store.writeFile(id, 'notes.md', $('mNotes').value, ch); await store.commitChange(ch); toast('Saved.');
   };
+  view.querySelectorAll('select[data-think]').forEach((el) => el.onchange = async () => { s.thinking[el.dataset.think] = el.value; await save(); toast('Saved.'); });
   view.querySelectorAll('select[data-step]').forEach((sel) => sel.onchange = async () => {
     const s = await store.getStory(id); s.models = s.models || {};
     if (sel.value) s.models[sel.dataset.step] = sel.value; else delete s.models[sel.dataset.step];
@@ -701,6 +702,10 @@ async function renderSettings(sub) {
 
     <h2>Default model for each step</h2>
     ${Object.entries(store.STEP_NAMES).map(([k, n]) => `<label class="f">${n}</label><select data-step="${k}">${modelOptions(s, s.steps[k], { needTools: k !== 'ideas' && k !== 'draft' })}</select>`).join('')}
+
+    <h2>Thinking level</h2>
+    <p class="muted">How much a reasoning model thinks before answering, per step. <b>Model's default</b> sends nothing (DeepSeek V4.1 Flash defaults to high). Lower is faster and cheaper; higher plans more. Not every model accepts every level; a model that rejects one shows an error naming it.</p>
+    ${Object.entries(store.THINKING_STEPS).map(([k, n]) => `<label class="f">${n}</label><select data-think="${k}">${Object.entries(store.THINKING_LEVELS).map(([v, l]) => `<option value="${v}" ${(s.thinking[k] || 'default') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`).join('')}
 
     <h2>Check pipeline</h2>
     <p class="muted">Each pass reviews the whole story, fixes what it can and flags the rest. Passes run in order; the list repeats.</p>
@@ -749,6 +754,7 @@ async function renderSettings(sub) {
     await save(); render();
   });
   view.querySelectorAll('[data-test]').forEach((el) => el.onclick = () => runModelCheck(s, s.models[+el.dataset.test]));
+  view.querySelectorAll('select[data-think]').forEach((el) => el.onchange = async () => { s.thinking[el.dataset.think] = el.value; await save(); toast('Saved.'); });
   view.querySelectorAll('select[data-step]').forEach((el) => el.onchange = async () => { s.steps[el.dataset.step] = el.value; await save(); toast('Saved.'); });
   view.querySelectorAll('[data-ptype]').forEach((el) => el.onchange = async () => { s.checks.passes[+el.dataset.ptype].type = el.value; await save(); });
   view.querySelectorAll('[data-pmodel]').forEach((el) => el.onchange = async () => { s.checks.passes[+el.dataset.pmodel].model = el.value; await save(); });

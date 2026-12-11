@@ -19,6 +19,9 @@ export async function chat(settings, model, body, { signal, onDelta } = {}) {
   if (onDelta) { full.stream = true; full.stream_options = { include_usage: true }; }
   // A high ceiling that guards against runaway generation without cutting off real work.
   if (full.max_tokens == null && settings.maxOutputTokens) full.max_tokens = settings.maxOutputTokens;
+  // Per-step thinking level (Settings → Thinking level). 'default' leaves it to the model.
+  const effort = model.step && settings.thinking?.[model.step];
+  if (effort && effort !== 'default') full.reasoning_effort = effort;
   if (p.venice) full.venice_parameters = { include_venice_system_prompt: false, strip_thinking_response: true, ...(body.venice_parameters || {}) };
   let lastErr;
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -42,6 +45,9 @@ export async function chat(settings, model, body, { signal, onDelta } = {}) {
     if (r.ok && json?.choices) return tidy(json);
     const msg = json?.error?.message || json?.message || text.slice(0, 300) || `HTTP ${r.status}`;
     lastErr = new LLMError(`${p.name}: ${msg}`, r.status);
+    if (r.status === 400 && full.reasoning_effort && /reason/i.test(msg)) {
+      throw new LLMError(`${model.label} doesn't accept thinking level "${full.reasoning_effort}". Change it in Settings → Thinking level. (${p.name}: ${msg})`, 400);
+    }
     // Some models reject a ceiling above their own maximum: retry without it.
     if (r.status === 400 && full.max_tokens != null && /max.?(completion.?)?tokens|output.?tokens/i.test(msg)) { delete full.max_tokens; continue; }
     // Retry rate limits and server errors; give up on client errors.
