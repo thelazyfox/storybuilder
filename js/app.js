@@ -7,7 +7,7 @@ import { exportZip, importZip } from './backup.js';
 import { importVeniceChat } from './veniceimport.js';
 import { DEFAULT_SYSTEM_PROMPT, parseOutline, outlineSections, fileLabel } from './prompts.js';
 
-export const VERSION = '0.4.8';
+export const VERSION = '0.4.9';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const view = $('view');
@@ -302,6 +302,11 @@ async function tabChat(c, resume) {
     <div class="composer"><div class="wrap">${acts.length ? `<div class="actions">${acts.join('')}</div>` : ''}<div class="in"><textarea id="msgIn" rows="1" placeholder="${esc(issue ? 'How should this be handled?' : hint)}"></textarea><button class="btn pri" id="sendBtn" ${dis}>Send</button></div></div></div>`;
   const ta = $('msgIn');
   ta.value = ls.get('draft_' + id, '');
+  // Keep the space under the chat equal to the (fixed) composer's height, so the last
+  // message can always scroll above it however tall the input grows.
+  const pad = view.querySelector('.chat-pad'), comp = view.querySelector('.composer');
+  const fitPad = () => { const atBottom = innerHeight + scrollY >= document.body.scrollHeight - 40; pad.style.height = comp.offsetHeight + 16 + 'px'; if (atBottom) window.scrollTo(0, document.body.scrollHeight); };
+  new ResizeObserver(fitPad).observe(comp);
   const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, innerHeight * 0.4) + 'px'; };
   ta.addEventListener('input', () => { ls.set('draft_' + id, ta.value); grow(); });
   grow();
