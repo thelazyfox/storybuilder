@@ -1,7 +1,7 @@
 // The story workflow: ideas → brief → outline → draft → checks → read → revise/sync.
 import * as store from './store.js';
-import { P, context, fileBlock, parseOutline, sectionPath, planOf, ISSUE_SCHEMA, OUTLINE_CHECK_SCHEMA, humanizePrompt, EDITS_SCHEMA, fileLabel } from './prompts.js';
-import { runAgent, complete, findUnique, PATH_RE, PLAN_FILES, PROSE_FILES, shrinks, words } from './agent.js';
+import { P, context, fileBlock, parseOutline, sectionPath, planOf, ISSUE_SCHEMA, OUTLINE_CHECK_SCHEMA, EDIT_SCHEMA, humanizePrompt, EDITS_SCHEMA, fileLabel } from './prompts.js';
+import { complete, findUnique, PATH_RE, shrinks, words } from './agent.js';
 import { chat, parseJSONLoose, readJSONList } from './llm.js';
 import * as db from './db.js';
 
@@ -103,7 +103,7 @@ async function recentTurns(storyId, settings) {
 export async function send(storyId, text) {
   const settings = await store.getSettings();
   await store.addChat(storyId, 'user', text);
-  return guard(storyId, async (signal) => {
+  const r = await guard(storyId, async (signal) => {
     const c = await load(storyId);
     const phase = phaseOf(c);
     const turns = await recentTurns(storyId, settings);
@@ -116,40 +116,15 @@ export async function send(storyId, text) {
         onDelta: (t) => status(storyId, `Replying · ${words(t).toLocaleString()} words`, { busy: true }),
         system: P.ideas(context({ notes: c.notes, refs })), messages: turns });
     } else {
-      const issue = c.story.activeIssue ? (await store.issues(storyId)).find((i) => i.id === c.story.activeIssue) : null;
-      const step = c.sections.length ? 'revise' : 'outline';
-      const model = store.stepModel(settings, c.story, step);
-      if (model.tools === 'fail') throw new Error(`${model.label} failed the tool check and can't edit files. Pick another model for ${step}.`);
-      const system = async () => {
-        const f = await load(storyId);
-        let t = (issue ? P.issue() : step === 'revise' ? P.revise() : P.outlineEdit()) + '\n\nCurrent files:\n' +
-          context({ notes: f.notes, brief: f.brief, characters: f.characters, outline: f.outline, story: f.sections.length ? f.storyText : null });
-        if (issue) t += `\n\nThe issue:\nFile: ${issue.file}\nPassage: "${issue.quote}"\nProblem: ${issue.problem}`;
-        return t;
-      };
-      const change = store.beginChange(storyId, issue ? 'Issue: ' + issue.problem.slice(0, 60) : 'Chat: ' + text.slice(0, 60));
-      let snap;
-      try {
-        const r = await runAgent({ settings, storyId, model, system, messages: turns, change, signal, temperature: settings.temps.editing,
-          onEvent: (e) => status(storyId, toolStatus(e), { busy: true }) });
-        reply = r.final || 'Done.';
-      } finally { snap = await store.commitChange(change); }
-      await store.addChat(storyId, 'assistant', reply);
-      await report(storyId, snap);
-      return reply;
+      await store.saveJob({ storyId, type: 'edit', source: 'chat' });
+      return 'job';
     }
     await store.addChat(storyId, 'assistant', reply);
     return reply;
   });
+  return r === 'job' ? runJob(storyId) : r;
 }
 let statusOutline = null; // set while an agent runs, for readable status text
-function toolStatus(e) {
-  const n = e.step ? ` · step ${e.step}` : '';
-  if (e.name === 'search') return `Searching the story files for "${String(e.query || '').slice(0, 60)}", then thinking…${n}`;
-  const verbs = { read_file: 'Reading', write_file: 'Writing', edit_file: 'Editing', delete_file: 'Deleting', list_files: 'Listing files' };
-  return `${verbs[e.name] || e.name} ${e.path ? fileLabel(e.path, statusOutline) : ''}`.trim() + '…' + n;
-}
-
 // ---------- ideas → brief → outline ----------
 export async function lockIdea(storyId) {
   const settings = await store.getSettings();
@@ -243,9 +218,7 @@ export async function runJob(storyId) {
     while (job) {
       if (job.type === 'draft') await jobDraft(settings, job, signal);
       else if (job.type === 'checks') await jobChecks(settings, job, signal);
-      else if (job.type === 'sync') await jobSync(settings, job, signal);
-      else if (job.type === 'notes') { if (await jobNotes(settings, job, signal) === 'stop') job.then = null; }
-      else if (job.type === 'issues') await jobIssues(settings, job, signal);
+      else if (['edit', 'sync', 'notes', 'issues'].includes(job.type)) { if (await jobEdit(settings, job, signal) === 'stop') job.then = null; }
       else if (job.type === 'humanize') await jobHumanize(settings, job, signal);
       // Older saved jobs may still say 'humanize'; the humanizer only runs on demand now.
       if ((job.then === 'checks' || job.then === 'humanize') && settings.checks.passes.length) {
@@ -291,173 +264,173 @@ async function jobDraft(settings, job, signal) {
   await store.addChat(storyId, 'system', `Drafted ${sections.length} sections.`);
 }
 
-async function jobSync(settings, job, signal) {
+// ---------- edits: one request ----------
+// Every edit (chat, notes, outline notes, issue directions, updating the draft to the
+// outline) is one request with everything in front of the model. It answers with all its
+// changes in one JSON object (new outline/characters, a renumbering map if parts were added
+// or removed, prose edits and whole-part rewrites) and the app applies them. Edits whose
+// text doesn't match go back once, together, with the closest passage; anything still
+// unapplied is reported in chat.
+const EDIT_STEP = { notes: 'notes', issues: 'notes', sync: 'sync', outlineNotes: 'outline' };
+
+async function jobEdit(settings, job, signal) {
   const { storyId } = job;
-  const c = await load(storyId);
-  const model = store.stepModel(settings, c.story, 'sync');
-  status(storyId, 'Updating the draft to match the outline…', { busy: true });
-  const change = store.beginChange(storyId, 'Update draft to outline');
+  let c = await load(storyId);
+  if (job.v !== 3) job = await startEdit(settings, job, c);
+  if (!job) return;
+  const model = store.stepModel(settings, c.story, job.step);
+  const hasProse = c.sections.length > 0;
+  const prose = job.proseAllowed && hasProse;
+  const sysText = P.edit({ source: job.source, planLocked: !!job.planLocked, proseAllowed: !!job.proseAllowed, hasProse })
+    + '\n\nCurrent files:\n' + context({ notes: c.notes, brief: c.brief, characters: c.characters, outline: c.outline, story: job.withStory && hasProse ? c.storyText : null })
+    + (prose && job.oldPlan && job.oldPlan.trim() !== c.plan ? `\n\nThe plan the prose was written from:\n<old_plan>\n${job.oldPlan}\n</old_plan>` : '');
+  const messages = [{ role: 'system', content: sysText }, ...(job.messages || []), { role: 'user', content: job.request }];
+  const body = { messages, temperature: settings.temps.editing };
+  const j = await ask(settings, model, storyId, body, 'edits', EDIT_SCHEMA, signal, 'Working on it', 'Edit');
+  const change = store.beginChange(storyId, job.label);
+  const failed = [];
+  let reply = j.reply || '';
   try {
-    const r = await runAgent({ settings, storyId, model, signal, change, temperature: settings.temps.editing, maxSteps: 30,
-      system: async () => { const f = await load(storyId); return P.sync() + '\n\nCurrent files:\n' + context({ notes: f.notes, brief: f.brief, story: f.storyText }); },
-      messages: [{ role: 'user', content: (c.story.syncedOutline && c.story.syncedOutline.trim() !== c.plan
-        ? `Plan the draft was written from:\n<old_plan>\n${c.story.syncedOutline}\n</old_plan>\n\nCurrent plan:\n<new_plan>\n${c.plan}\n</new_plan>\n\n`
-        : `Current plan:\n<new_plan>\n${c.plan}\n</new_plan>\n\nThe draft has no record of which plan it was written from. Check the story against the current plan and fix any place where the prose doesn't follow it.\n\n`) + 'Update the story to match the current plan.' }],
-      onEvent: (e) => status(storyId, toolStatus(e), { busy: true }) });
-    await store.addChat(storyId, 'assistant', r.final || 'Draft synced to the outline.');
-  } finally { await report(storyId, await store.commitChange(change)); }
-  const story = await store.getStory(storyId);
-  const after = await load(storyId);
-  story.syncedOutline = after.plan;
-  await store.saveStory(story);
-}
-
-async function jobNotes(settings, job, signal) {
-  const { storyId } = job;
-  const scope = job.scope || 'story';
-  if (scope === 'outline') return jobOutlineNotes(settings, job, signal);
-  // Story notes follow the same order as any update: plan first, then prose.
-  let c = await load(storyId);
-  const notes = (await store.notes(storyId)).filter((n) => noteScope(n) === scope);
-  if (!notes.length && !job.phase) return;
-  const model = store.stepModel(settings, c.story, 'notes');
-  const list = notes.map((n, i) => `${i + 1}. In ${n.file}, on the passage "${n.quote}":\n   ${n.note}`).join('\n');
-  if (!job.phase) {
-    const shown = notes.map((n, i) => `${i + 1}. ${fileLabel(n.file, c.outline)}, on "${n.quote}":\n   ${n.note}`).join('\n');
-    await store.addChat(storyId, 'user', 'Reader notes:\n' + shown);
-    // The prose was last written from this plan; step 2 updates it to whatever the plan is after step 1.
-    job = { ...job, phase: 'plan', oldPlan: c.story.syncedOutline ?? c.plan, list, noteIds: notes.map((n) => n.id) };
-    await store.saveJob(job);
-  }
-  if (job.phase === 'plan') {
-    status(storyId, 'Checking whether the notes change the outline or characters…', { busy: true });
-    const change = store.beginChange(storyId, `Reader notes: outline (${job.noteIds.length})`);
-    let r;
-    try {
-      r = await runAgent({ settings, storyId, model, signal, change, temperature: settings.temps.editing, maxSteps: 20, allow: PLAN_FILES, items: true,
-        system: async () => { const f = await load(storyId); return P.notesPlan() + '\n\nCurrent files:\n' + context({ notes: f.notes, brief: f.brief, characters: f.characters, outline: f.outline, story: f.storyText }); },
-        messages: [{ role: 'user', content: 'My notes from reading:\n' + job.list }],
-        onEvent: (e) => status(storyId, toolStatus(e), { busy: true }) });
-    } finally { await report(storyId, await store.commitChange(change)); }
-    await store.addChat(storyId, 'assistant', r.final || 'No plan changes.');
-    if (r.incomplete) {
-      await store.addChat(storyId, 'system', `The outline step didn't finish (${r.reason}), so the notes are kept and the prose wasn't touched. Check the changes above, then Send notes again.`);
-      await store.saveJob({ ...job, phase: 'done' });
-      return 'stop';
+    if (!job.planLocked) {
+      if (j.outline?.trim() && j.outline.trim() !== (c.outline || '').trim()) await store.writeFile(storyId, 'outline.md', j.outline.trim() + '\n', change);
+      if (j.characters?.trim() && j.characters.trim() !== (c.characters || '').trim()) await store.writeFile(storyId, 'characters.md', j.characters.trim() + '\n', change);
     }
-    job = { ...job, phase: 'prose' };
-    await store.saveJob(job);
-    c = await load(storyId);
-  }
-  if (job.phase === 'prose') {
-    const planChanged = (job.oldPlan || '').trim() !== c.plan;
-    status(storyId, 'Updating the prose…', { busy: true });
-    const change = store.beginChange(storyId, `Reader notes: prose (${job.noteIds.length})`);
-    let r;
-    try {
-      r = await runAgent({ settings, storyId, model, signal, change, temperature: settings.temps.editing, maxSteps: 30, allow: PROSE_FILES, items: true,
-        system: async () => { const f = await load(storyId); return P.notesProse(planChanged) + '\n\nCurrent files:\n' + context({ notes: f.notes, brief: f.brief, characters: f.characters, outline: f.outline, story: f.storyText }); },
-        messages: [{ role: 'user', content: 'My notes from reading:\n' + job.list + (planChanged ? `\n\nThe plan the prose was written from:\n<old_plan>\n${job.oldPlan}\n</old_plan>\n\nThe current plan:\n<new_plan>\n${c.plan}\n</new_plan>` : '') }],
-        onEvent: (e) => status(storyId, toolStatus(e), { busy: true }) });
-    } finally { await report(storyId, await store.commitChange(change)); }
-    await store.addChat(storyId, 'assistant', r.final || 'Notes addressed.');
-    if (r.incomplete) {
-      await store.addChat(storyId, 'system', `The notes weren't all addressed (${r.reason}), so they're kept. Check the changes above, then Send notes again to finish.`);
-      await store.saveJob({ ...job, phase: 'done' });
-      return 'stop';
-    }
-    const story = await store.getStory(storyId);
-    story.syncedOutline = (await load(storyId)).plan;
-    await store.saveStory(story);
-    for (const id of job.noteIds) await store.deleteNote(id);
-    await store.saveJob({ ...job, phase: 'done' });
-  }
-}
-
-// Pending issues: the author wrote a direction on each; resolve them all the same way
-// reader notes are handled (plan first, then prose), then mark them resolved.
-async function jobIssues(settings, job, signal) {
-  const { storyId } = job;
-  let c = await load(storyId);
-  const model = store.stepModel(settings, c.story, 'notes');
-  if (!job.phase) {
-    const pend = (await store.issues(storyId)).filter((i) => i.status === 'pending');
-    if (!pend.length) return;
-    const where = (i) => i.file ? fileLabel(i.file, c.outline) : 'Whole story';
-    const list = pend.map((i, n) => `${n + 1}. [${i.type}] ${i.file || 'whole story'}${i.quote ? `, on the passage "${i.quote}"` : ''}:\n   Issue: ${i.problem}\n   Author's direction: ${i.note}`).join('\n');
-    await store.addChat(storyId, 'user', 'Resolve these issues:\n' + pend.map((i, n) => `${n + 1}. ${where(i)}: ${i.problem}\n   → ${i.note}`).join('\n'));
-    job = { ...job, phase: 'plan', oldPlan: c.story.syncedOutline ?? c.plan, list, issueIds: pend.map((i) => i.id) };
-    await store.saveJob(job);
-  }
-  if (job.phase === 'plan') {
-    status(storyId, 'Checking whether the issues change the outline or characters…', { busy: true });
-    const change = store.beginChange(storyId, `Issues: outline (${job.issueIds.length})`);
-    let r;
-    try {
-      r = await runAgent({ settings, storyId, model, signal, change, temperature: settings.temps.editing, maxSteps: 20, allow: PLAN_FILES, items: true,
-        system: async () => { const f = await load(storyId); return P.notesPlan(true) + '\n\nCurrent files:\n' + context({ notes: f.notes, brief: f.brief, characters: f.characters, outline: f.outline, story: f.storyText }); },
-        messages: [{ role: 'user', content: 'Issues and my directions:\n' + job.list }],
-        onEvent: (e) => status(storyId, toolStatus(e), { busy: true }) });
-    } finally { await report(storyId, await store.commitChange(change)); }
-    await store.addChat(storyId, 'assistant', r.final || 'No plan changes.');
-    if (r.incomplete) {
-      await store.addChat(storyId, 'system', `The outline step didn't finish (${r.reason}), so the issues stay in Pending and the prose wasn't touched. Check the changes above, then Resolve again.`);
-      await store.saveJob({ ...job, phase: 'done' });
-      return;
-    }
-    job = { ...job, phase: 'prose' };
-    await store.saveJob(job);
-    c = await load(storyId);
-  }
-  if (job.phase === 'prose') {
-    const planChanged = (job.oldPlan || '').trim() !== c.plan;
-    if (c.sections.length) {
-      status(storyId, 'Updating the prose…', { busy: true });
-      const change = store.beginChange(storyId, `Issues: prose (${job.issueIds.length})`);
-      let r;
-      try {
-        r = await runAgent({ settings, storyId, model, signal, change, temperature: settings.temps.editing, maxSteps: 30, allow: PROSE_FILES, items: true,
-          system: async () => { const f = await load(storyId); return P.notesProse(planChanged, true) + '\n\nCurrent files:\n' + context({ notes: f.notes, brief: f.brief, characters: f.characters, outline: f.outline, story: f.storyText }); },
-          messages: [{ role: 'user', content: 'Issues and my directions:\n' + job.list + (planChanged ? `\n\nThe plan the prose was written from:\n<old_plan>\n${job.oldPlan}\n</old_plan>\n\nThe current plan:\n<new_plan>\n${c.plan}\n</new_plan>` : '') }],
-          onEvent: (e) => status(storyId, toolStatus(e), { busy: true }) });
-      } finally { await report(storyId, await store.commitChange(change)); }
-      await store.addChat(storyId, 'assistant', r.final || 'Issues resolved.');
-      if (r.incomplete) {
-        await store.addChat(storyId, 'system', `The issues weren't all resolved (${r.reason}), so they stay in Pending. Check the changes above, then Resolve again to finish.`);
-        await store.saveJob({ ...job, phase: 'done' });
-        return;
+    if (prose) {
+      // Renumber first so edits and rewrites (in new part numbers) land on the right files.
+      const map = Array.isArray(j.part_map) ? j.part_map.map(Number) : [];
+      if (map.length) await renumberParts(storyId, map, change);
+      const rewrites = new Map((j.rewrites || []).filter((r) => r && +r.part > 0 && r.text?.trim()).map((r) => [+r.part, r.text]));
+      for (const [n, t] of rewrites) await store.writeFile(storyId, sectionPath(n), cleanProse(t), change);
+      let bad = await applyEdits(storyId, (j.edits || []).filter((e) => !rewrites.has(+e.part)), change);
+      if (bad.length) {
+        const list = [];
+        for (const [i, e] of bad.entries()) list.push(`${i + 1}. part ${e.part}: old_text "${e.old_text}" (${e.error})${closestPara((await store.readFile(storyId, sectionPath(+e.part))) || '', e.old_text)}\n   new_text: "${e.new_text}"`);
+        const j2 = await ask(settings, model, storyId, { ...body, messages: [...messages, { role: 'assistant', content: JSON.stringify(j) }, { role: 'user', content: `Everything else was applied, but these edits didn't match the text:\n${list.join('\n')}\n\nReturn corrected versions of only these edits, with old_text copied exactly from the passage shown. Everything else in the JSON stays empty.` }] },
+          'edits', EDIT_SCHEMA, signal, 'Fixing edits that didn\'t match', 'Edit (retry)');
+        bad = await applyEdits(storyId, j2.edits || [], change);
       }
-      const story = await store.getStory(storyId);
-      story.syncedOutline = (await load(storyId)).plan;
-      await store.saveStory(story);
+      failed.push(...bad);
     }
-    for (const id of job.issueIds) {
-      const i = await db.get('issues', id);
-      if (i && i.status === 'pending') await store.saveIssue({ ...i, status: 'fixed', resolvedTs: Date.now() });
+  } finally { await report(storyId, await store.commitChange(change)); }
+  await finishEdit(settings, { ...job, reply, failed });
+  return failed.length ? 'stop' : undefined;
+}
+
+async function applyEdits(storyId, edits, change) {
+  const bad = [];
+  const byPart = new Map();
+  for (const e of edits) if (e && +e.part > 0 && e.old_text) (byPart.get(+e.part) || byPart.set(+e.part, []).get(+e.part)).push(e);
+  for (const [n, list] of byPart) {
+    const path = sectionPath(n);
+    const cur = await store.readFile(storyId, path);
+    if (cur == null) { bad.push(...list.map((e) => ({ ...e, error: 'that part has no prose file' }))); continue; }
+    let text = cur;
+    for (const e of list) {
+      const hit = findUnique(text, e.old_text);
+      if (hit.error) { bad.push({ ...e, error: hit.error }); continue; }
+      text = text.slice(0, hit.start) + (e.new_text ?? '') + text.slice(hit.end);
     }
-    await store.saveJob({ ...job, phase: 'done' });
+    if (text !== cur) await store.writeFile(storyId, path, text, change);
+  }
+  return bad;
+}
+
+// Build the edit job's request from its source. Returns null if there's nothing to do.
+async function startEdit(settings, job, c) {
+  const { storyId } = job;
+  const src = job.source || (job.type === 'notes' ? (job.scope === 'outline' ? 'outlineNotes' : 'notes') : job.type);
+  const base = { storyId, type: 'edit', then: job.then ?? null, v: 3, source: src, oldPlan: c.story.syncedOutline ?? c.plan, step: EDIT_STEP[src] || (c.sections.length ? 'revise' : 'outline') };
+  let out;
+  if (src === 'chat') {
+    const issue = c.story.activeIssue ? (await store.issues(storyId)).find((i) => i.id === c.story.activeIssue) : null;
+    const turns = await recentTurns(storyId, settings);
+    const last = turns.pop();
+    out = { ...base, label: issue ? 'Issue: ' + issue.problem.slice(0, 50) : 'Chat: ' + (last?.content || '').slice(0, 50), messages: turns, withStory: true, proseAllowed: true,
+      request: (last?.content || '') + (issue ? `\n\n(We're discussing this issue: ${issue.file ? fileLabel(issue.file, c.outline) : 'whole story'}${issue.quote ? `, passage "${issue.quote}"` : ''}: ${issue.problem})` : '') };
+  } else if (src === 'notes' || src === 'outlineNotes') {
+    const scope = src === 'notes' ? 'story' : 'outline';
+    const notes = (await store.notes(storyId)).filter((n) => noteScope(n) === scope);
+    if (!notes.length) return null;
+    const shown = notes.map((n, i) => `${i + 1}. ${fileLabel(n.file, c.outline)}, on "${n.quote}":\n   ${n.note}`).join('\n');
+    await store.addChat(storyId, 'user', (scope === 'story' ? 'Reader notes:\n' : 'Outline notes:\n') + shown);
+    out = { ...base, label: `${scope === 'story' ? 'Notes' : 'Outline notes'} (${notes.length})`, noteIds: notes.map((n) => n.id), withStory: scope === 'story', proseAllowed: scope === 'story',
+      request: (scope === 'story' ? 'My notes from reading the story' : 'My notes on the outline') + ':\n' + notes.map((n, i) => `${i + 1}. In ${n.file}, on the passage "${n.quote}":\n   ${n.note}`).join('\n') };
+  } else if (src === 'issues') {
+    const pend = (await store.issues(storyId)).filter((i) => i.status === 'pending');
+    if (!pend.length) return null;
+    await store.addChat(storyId, 'user', 'Resolve these issues:\n' + pend.map((i, n) => `${n + 1}. ${i.file ? fileLabel(i.file, c.outline) : 'Whole story'}: ${i.problem}\n   → ${i.note}`).join('\n'));
+    out = { ...base, label: `Issues (${pend.length})`, issueIds: pend.map((i) => i.id), withStory: true, proseAllowed: true,
+      request: 'Issues and my directions:\n' + pend.map((i, n) => `${n + 1}. [${i.type}] ${i.file || 'whole story'}${i.quote ? `, on the passage "${i.quote}"` : ''}:\n   Issue: ${i.problem}\n   My direction: ${i.note}`).join('\n') };
+  } else if (src === 'sync') {
+    out = { ...base, label: 'Update draft to outline', withStory: true, proseAllowed: true, planLocked: true,
+      request: c.story.syncedOutline != null && c.story.syncedOutline.trim() !== c.plan
+        ? 'Update the story to match the current plan (compare it with the plan the prose was written from).'
+        : "The draft has no record of which plan it was written from. Compare the story with the current plan and fix any place where the prose doesn't follow it." };
+  } else return null;
+  await store.saveJob(out);
+  return out;
+}
+
+// Apply a part map: move prose files to their new part numbers, empty files for new
+// parts (the model rewrites them), delete parts that were removed.
+async function renumberParts(storyId, map, change) {
+  const c = await load(storyId);
+  const n = parseOutline(c.outline).length;
+  const old = {};
+  for (const f of c.sections) old[+f.path.match(/\d+/)[0]] = f.content;
+  if (map.length !== n || map.some((x) => x < 0 || (x > 0 && old[x] == null))) {
+    await store.addChat(storyId, 'system', `The renumbering the model sent didn't fit the outline (${map.length} entries for ${n} parts), so the prose files kept their numbers.`);
+    return;
+  }
+  for (let i = 0; i < n; i++) {
+    const want = map[i] ? old[map[i]] : '';
+    if (old[i + 1] !== want) await store.writeFile(storyId, sectionPath(i + 1), want, change);
+  }
+  for (const k of Object.keys(old).map(Number)) if (k > n) await store.deleteFile(storyId, sectionPath(k), change);
+}
+
+function closestPara(text, needle) {
+  const want = new Set(String(needle || '').toLowerCase().match(/[a-z']+/g) || []);
+  let best = null, score = 0;
+  for (const para of text.split(/\n+/)) {
+    const w = para.toLowerCase().match(/[a-z']+/g) || [];
+    const sc = w.filter((x) => want.has(x)).length / Math.max(want.size, 1);
+    if (sc > score) { score = sc; best = para; }
+  }
+  return best && score >= 0.4 ? `\n   Closest passage in the part: "${best}"` : '';
+}
+
+async function finishEdit(settings, job) {
+  const { storyId } = job;
+  const c = await load(storyId);
+  if (job.reply) await store.addChat(storyId, 'assistant', job.reply);
+  const ok = !job.failed.length;
+  if (!ok) {
+    await store.addChat(storyId, 'system', `${job.failed.length} edit${job.failed.length === 1 ? '' : 's'} couldn't be applied because the text didn't match:\n` +
+      job.failed.map((f) => `- ${fileLabel(sectionPath(f.part), c.outline)}: "${f.old_text.slice(0, 120)}" → "${String(f.new_text || '').slice(0, 200)}"`).join('\n') +
+      (job.noteIds ? '\nThe notes are kept; send them again to finish.' : job.issueIds ? '\nThe issues stay in Pending; resolve them again to finish.' : ''));
+  }
+  // The prose now follows the plan if this run reconciled it (notes, issues, sync).
+  if (ok && c.sections.length && ['notes', 'issues', 'sync'].includes(job.source)) {
+    const story = await store.getStory(storyId);
+    story.syncedOutline = c.plan;
+    await store.saveStory(story);
+  }
+  if (ok && job.noteIds) for (const id of job.noteIds) await store.deleteNote(id);
+  if (ok && job.issueIds) for (const id of job.issueIds) {
+    const i = await db.get('issues', id);
+    if (i && i.status === 'pending') await store.saveIssue({ ...i, status: 'fixed', resolvedTs: Date.now() });
   }
 }
 
-async function jobOutlineNotes(settings, job, signal) {
-  const { storyId } = job;
-  const c = await load(storyId);
-  const notes = (await store.notes(storyId)).filter((n) => noteScope(n) === 'outline');
-  if (!notes.length) return;
-  const model = store.stepModel(settings, c.story, 'outline');
-  status(storyId, `Working through ${notes.length} outline note${notes.length > 1 ? 's' : ''}…`, { busy: true });
-  const list = notes.map((n, i) => `${i + 1}. In ${n.file}, on the passage "${n.quote}":\n   ${n.note}`).join('\n');
-  const change = store.beginChange(storyId, `Outline notes (${notes.length})`);
-  try {
-    const r = await runAgent({ settings, storyId, model, signal, change, temperature: settings.temps.editing, maxSteps: 30, allow: PLAN_FILES, items: true,
-      system: async () => { const f = await load(storyId); return P.outlineNotes() + '\n\nCurrent files:\n' + context({ notes: f.notes, brief: f.brief, characters: f.characters, outline: f.outline }); },
-      messages: [{ role: 'user', content: 'My notes on the outline:\n' + list }],
-      onEvent: (e) => status(storyId, toolStatus(e), { busy: true }) });
-    const shown = notes.map((n, i) => `${i + 1}. ${fileLabel(n.file, c.outline)}, on "${n.quote}":\n   ${n.note}`).join('\n');
-    await store.addChat(storyId, 'user', 'Outline notes:\n' + shown);
-    await store.addChat(storyId, 'assistant', r.final || 'Notes addressed.');
-  } finally { await report(storyId, await store.commitChange(change)); }
-  for (const n of notes) await store.deleteNote(n.id);
+// A JSON request with a live timer in the status line.
+async function ask(settings, model, storyId, body, key, schema, signal, label, who) {
+  let got = 0, thinking = false;
+  const t0 = Date.now();
+  const tick = () => label && status(storyId, `${label} (${model.label}) · ${Math.round((Date.now() - t0) / 1000)}s${got ? ` · ${Math.round(got / 4).toLocaleString()} tokens` : thinking ? ' · thinking' : ''}`, { busy: true });
+  const timer = label ? setInterval(tick, 1000) : null; tick();
+  try { return await structured(settings, model, storyId, body, key, schema, signal, (t, th) => { got = t.length; thinking = !!th && !t; }, who); }
+  finally { if (timer) clearInterval(timer); }
 }
 
 // ---------- humanizer ----------

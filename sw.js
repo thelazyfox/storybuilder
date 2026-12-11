@@ -1,5 +1,5 @@
 // App-shell cache. Bump VERSION on every deploy so clients pick up the update.
-const VERSION = 'sb-0.4.17';
+const VERSION = 'sb-0.5.0';
 const SHELL = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
   'js/app.js', 'js/db.js', 'js/store.js', 'js/llm.js', 'js/agent.js', 'js/prompts.js', 'js/workflow.js', 'js/modelcheck.js', 'js/backup.js', 'js/veniceimport.js',

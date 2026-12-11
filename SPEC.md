@@ -58,12 +58,15 @@ Plus non-file state:
 - **Sync marker**: the outline version the draft was last synced to.
 - **Chat log**: kept for display only; requests use just the most recent turns.
 
-## Agent
+## Edits
 
-- OpenAI-style tool calling: `list_files`, `read_file`, `write_file`, `edit_file` (exact unique match; several edits to one file per call; a failed match returns the closest paragraph), `delete_file`, `mark_done` (numbered task lists). No search tool: every file's current text is in the prompt.
-- Each request sends: system prompt for the current phase, `notes.md`, `brief.md`, `outline.md`, and the full story when the phase needs it, plus the last few chat turns. Stories have no target length; they run as long as they need (so far 5–6k words, potentially 20–30k), and whole-story context fits comfortably.
-- The agent loop runs until the model stops calling tools or a step limit is hit. Every write or edit goes through the snapshot layer.
-- Progress is saved after every step. Android pauses background tabs, so an interrupted pipeline resumes from its last completed step when the app reopens.
+Every edit (chat, reader notes, outline notes, issue directions, Draft story on an existing draft) is **one request** with everything in front of the model: brief, characters, outline, the full story (left out for outline notes), and the request. There is no tool-calling loop. The model answers with one JSON object:
+- `reply`: the answer, or what it changed.
+- `outline`, `characters`: the complete new file text if it changes, else empty. (Empty when updating a draft to the outline, which doesn't change the plan.)
+- `part_map`: when parts are added, removed or reordered, the old file each new part continues from (0 = new). The app renumbers the prose files.
+- `edits`: `{part, old_text, new_text}` targeted prose changes; `rewrites`: `{part, text}` whole-part replacements (new parts, or parts that mostly change).
+
+The app applies it all in one change group with a change report and Undo. Edits whose `old_text` doesn't match (after whitespace/quote/dash-tolerant matching) go back in one retry request, with the closest paragraph; anything still unapplied is listed in chat with its intended text, and the notes/issues are kept. Chat changes the prose only when asked to: an outline-only chat request leaves the prose for Draft story. Notes, issues and draft updates mark the draft in sync with the plan. The job is saved before the request, so an interrupted edit re-runs.
 
 ## Workflow
 
@@ -73,7 +76,7 @@ Chat to explore story ideas. Inputs: the author's prompt and optionally one or m
 ### 2. Outline
 **Draft characters and outline** writes `characters.md`, then `outline.md`, from the brief. The Outline tab shows the characters above the outline, each character and each outline section as a foldable block (fold state remembered, Expand all / Collapse all, prose word count per section); both take notes for the agent. Changes to either mark the draft out of sync. Each piece of feedback is a chat turn that edits `outline.md` in place. The outline view always shows the current file. Loop until satisfied.
 
-**Outline notes**: select text in the outline, add a note; **Send notes** applies them all to `outline.md` in one agent pass. Outline notes never touch prose and never trigger drafting or syncing; those stay manual so the outline can go through several rounds first.
+**Outline notes**: select text in the outline, add a note; **Send notes** applies them all to the outline/characters in one edit request. Outline notes never touch prose and never trigger drafting or syncing; those stay manual so the outline can go through several rounds first.
 
 ### 3. Draft
 **Draft story**, one tap: writes each section to `story/NN.md` in sequence, one request per section, each with the outline, brief, notes and everything drafted so far. Then runs the check pipeline automatically. Sets the sync marker.
@@ -93,24 +96,20 @@ Each pass reports at most **50 issues** (Settings → Most issues reported per p
 
 Later passes see the text as already fixed by earlier passes.
 
-**No redundant reads**: `read_file` on a file whose full text is already in the prompt and that this request hasn't changed returns a short reminder instead of the file; outline-only steps can't read prose. **Step trace**: after every agent run, chat gets a collapsed "N steps: what the agent did" entry listing each step's tool calls, results and thinking tokens.
-
-**Long agent runs**: an agent run works in requests of N tool steps (20–30 depending on the job). If a request runs out, a new request starts with freshly loaded files, the original task, the numbered items already finished (the agent calls `mark_done` as it finishes each note or issue) and a list of the edits already made, and carries on, as many times as needed. A request that makes no changes and finishes no items stops the run. If a run stops unfinished, reader notes and pending issues are kept (not marked done), chat says why, and checks don't run.
-
-**Issue notes**: on any open issue, **Add note** says how to handle it and moves it to **Pending** (edit or remove the note there). **Resolve N pending** runs one job the same way as reader notes: step 1 decides whether the directions change the outline/characters and edits them (plan files only); step 2 updates the prose to resolve every issue and match any plan change, including knock-on effects (prose files only). Then the issues are marked resolved and the draft is marked in sync. It does not run checks afterwards.
+**Issue notes**: on any open issue, **Add note** says how to handle it and moves it to **Pending** (edit or remove the note there). **Resolve N pending** runs one edit request (see Edits) covering every pending issue: plan changes if a direction needs them, then the prose, including knock-on effects. Then the issues are marked resolved and the draft is marked in sync. It does not run checks afterwards.
 
 **Open issues** list: tapping an issue opens a chat turn with the issue and passage preloaded; the author gives instructions; resolving it marks it fixed. **Ignore** marks it ignored, and later passes don't raise it again.
 
 ### 5. Read
 A reader view with part headings that mirror the outline (number and section title at the start of each part; can be hidden under Aa), clean typography, adjustable size and spacing, light, dark and sepia themes, remembered reading position, subtle section breaks, no file names.
 
-**Note for agent**: long-press to select a passage, add a note. Pending notes show as highlights on their passages (in the reader and on the Outline tab); tap one to read, edit or remove it until it is sent. Notes collect while reading. **Send notes** runs in two steps, the same order as any update: (1) the agent decides whether any note changes the plan and, if so, edits the outline and/or characters (it can only touch those files in this step); (2) it updates the prose to address every note and to match any plan change, including knock-on effects (prose files only). The draft is then marked in sync with the plan, and the check pipeline runs.
+**Note for agent**: long-press to select a passage, add a note. Pending notes show as highlights on their passages (in the reader and on the Outline tab); tap one to read, edit or remove it until it is sent. Notes collect while reading. **Send notes** is one edit request (see Edits): the model decides whether any note changes the plan and returns the new outline/characters if so, plus the prose changes that address every note and match any plan change, including knock-on effects. The draft is then marked in sync with the plan, and the check pipeline runs.
 
 **Parts stay mirrored with the outline**: one prose file per outline section. If the counts differ (e.g. an import), the Read and Outline tabs show **Line up parts**: the model only identifies where each section's prose begins, and the app splits the existing prose at those points, verifying the text is unchanged. Undoable.
 
 ### 6. Revise
 - Free-form instructions in chat edit the story directly.
-- Outline changes: editing the outline after a draft exists shows an **Out of sync** badge. Any number of outline rounds can happen first. **Draft story** (always on the Outline tab; enabled only when the prose wasn't drafted from the current outline; also in Chat when needed) sends the diff from the synced outline to the current one plus the full story; the agent rewrites every section affected directly or through knock-on effects, then runs the check pipeline and moves the sync marker.
+- Outline changes: editing the outline after a draft exists shows an **Out of sync** badge. Any number of outline rounds can happen first. **Draft story** (always on the Outline tab; enabled only when the prose wasn't drafted from the current outline; also in Chat when needed) sends the diff from the synced outline to the current one plus the full story; one edit request changes every part affected directly or through knock-on effects (renumbering parts if sections were added or removed), then runs the check pipeline and moves the sync marker.
 
 ## Import from Venice chat
 
