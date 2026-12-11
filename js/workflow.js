@@ -140,7 +140,8 @@ export async function send(storyId, text) {
 }
 let statusOutline = null; // set while an agent runs, for readable status text
 function toolStatus(e) {
-  const verbs = { read_file: 'Reading', write_file: 'Writing', edit_file: 'Editing', delete_file: 'Deleting', search: 'Searching', list_files: 'Listing files' };
+  if (e.name === 'search') return `Searching the story files for "${String(e.query || '').slice(0, 60)}", then thinking…`;
+  const verbs = { read_file: 'Reading', write_file: 'Writing', edit_file: 'Editing', delete_file: 'Deleting', list_files: 'Listing files' };
   return `${verbs[e.name] || e.name} ${e.path ? fileLabel(e.path, statusOutline) : ''}`.trim() + '…';
 }
 

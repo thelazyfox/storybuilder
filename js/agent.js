@@ -102,7 +102,7 @@ export async function runAgent({ settings, storyId, model, system, messages, cha
       let args = {}, out;
       try { args = JSON.parse(tc.function?.arguments || '{}'); } catch { out = 'ERROR: arguments were not valid JSON'; }
       if (!out) {
-        onEvent({ type: 'tool', name: tc.function?.name, path: args.path });
+        onEvent({ type: 'tool', name: tc.function?.name, path: args.path, query: args.query });
         out = await execTool(storyId, tc.function?.name, args, change, allow);
       }
       convo.push({ role: 'tool', tool_call_id: tc.id, content: out });
