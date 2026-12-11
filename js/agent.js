@@ -88,36 +88,63 @@ export async function execTool(storyId, name, args, change, allow = null) {
   }
 }
 
+export const MARK_DONE = fn('mark_done', 'Record that numbered items from the task list are fully finished. Call it as soon as each item is done.', { items: { type: 'array', items: { type: 'integer' } } }, ['items']);
+const ITEMS_RULE = '\n\nThe task is a numbered list. As soon as you finish an item, call mark_done with its number, so the work can be picked up correctly if it is split across requests.';
+
 // Run the loop until the model stops calling tools. Returns the final reply text.
-// maxSteps is a round, not a hard stop: when a round runs out, the model is told to
-// carry on, for up to `rounds` rounds. It stops early if a whole round changes nothing.
-export async function runAgent({ settings, storyId, model, system, messages, change, temperature = 0.5, maxSteps = 16, rounds = 5, onEvent = () => {}, signal, allow = null }) {
-  const convo = [{ role: 'system', content: system }, ...messages];
+// The work runs in requests of up to `maxSteps` tool steps. If one runs out, a new
+// request starts with freshly loaded files plus a record of what's already done
+// (items marked done and the edits made), so it carries on instead of starting over.
+// `system` can be a string or an async function that rebuilds it from current files.
+export async function runAgent({ settings, storyId, model, system, messages, change, temperature = 0.5, maxSteps = 16, onEvent = () => {}, signal, allow = null, items = false }) {
+  const sys = typeof system === 'function' ? system : async () => system;
+  const tools = items ? [...TOOLS, MARK_DONE] : TOOLS;
+  const done = new Set(), log = [];
   let step = 0;
-  for (let round = 1; round <= rounds; round++) {
-    let edits = 0;
+  for (let round = 1; ; round++) {
+    const convo = [{ role: 'system', content: (await sys()) + (items ? ITEMS_RULE : '') }, ...messages];
+    if (round > 1) convo.push({ role: 'user', content: progressNote(done, log, items) });
+    let progress = 0;
     for (let k = 0; k < maxSteps; k++, step++) {
-      const res = await chat(settings, model, { messages: convo, tools: TOOLS, tool_choice: 'auto', temperature }, { signal });
+      const res = await chat(settings, model, { messages: convo, tools, tool_choice: 'auto', temperature }, { signal });
       await store.addUsage(storyId, model, res.usage);
       const m = res.choices[0].message || {};
       const calls = m.tool_calls || [];
       convo.push({ role: 'assistant', content: m.content ?? null, ...(calls.length ? { tool_calls: calls } : {}) });
       if (!calls.length) return { final: (m.content || '').trim(), steps: step + 1 };
       for (const tc of calls) {
+        const name = tc.function?.name;
         let args = {}, out;
         try { args = JSON.parse(tc.function?.arguments || '{}'); } catch { out = 'ERROR: arguments were not valid JSON'; }
-        if (!out) {
-          onEvent({ type: 'tool', name: tc.function?.name, path: args.path, query: args.query, step: step + 1 });
-          out = await execTool(storyId, tc.function?.name, args, change, allow);
-          if (/^(write_file|edit_file|delete_file)$/.test(tc.function?.name) && !/^ERROR/.test(out)) edits++;
+        if (!out && name === 'mark_done') {
+          const nums = (Array.isArray(args.items) ? args.items : []).map(Number).filter((n) => n > 0);
+          nums.forEach((n) => done.add(n)); progress += nums.length;
+          out = 'OK';
+        } else if (!out) {
+          onEvent({ type: 'tool', name, path: args.path, query: args.query, step: step + 1 });
+          out = await execTool(storyId, name, args, change, allow);
+          if (/^(write_file|edit_file|delete_file)$/.test(name) && !/^ERROR/.test(out)) { progress++; log.push(describeEdit(name, args)); }
         }
         convo.push({ role: 'tool', tool_call_id: tc.id, content: out });
       }
     }
-    if (!edits) break; // a full round without a single change: it's stuck, not busy
-    if (round < rounds) convo.push({ role: 'user', content: `You've used ${step} tool steps. Keep going from where you left off and finish everything that's left. Don't redo finished work. When it's all done, reply without calling tools.` });
+    // A whole request with no edits and no finished items is stuck, not busy.
+    if (!progress) return { final: 'Stopped before finishing: it stopped making changes.', steps: step, incomplete: true, reason: 'it stopped making changes' };
   }
-  return { final: '(Stopped before finishing: the agent kept working past its step budget or stopped making changes. Some of the work may be incomplete.)', steps: step, incomplete: true };
+}
+
+function clip(t, n = 90) { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n) + '…' : t; }
+function describeEdit(name, a) {
+  if (name === 'edit_file') return `edited ${a.path}: "${clip(a.old_text)}" → "${clip(a.new_text)}"`;
+  if (name === 'write_file') return `rewrote ${a.path} (${words(a.content)} words)`;
+  return `deleted ${a.path}`;
+}
+function progressNote(done, log, items) {
+  const parts = ['An earlier request was working on this task and ran out of room before finishing. The files above already include its changes.'];
+  if (items) parts.push(done.size ? `Items already finished: ${[...done].sort((x, y) => x - y).join(', ')}. Don't redo them.` : 'No items were marked finished yet.');
+  if (log.length) parts.push('Edits already made:\n' + log.slice(-60).map((l) => '- ' + l).join('\n'));
+  parts.push('Carry on from there and finish everything that is left. When it is all done, reply without calling tools.');
+  return parts.join('\n\n');
 }
 
 // One-shot completion without tools.
