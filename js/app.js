@@ -1,13 +1,13 @@
 import * as db from './db.js';
 import * as store from './store.js';
 import * as wf from './workflow.js';
-import { listModels } from './llm.js';
+import { listModels, onThinking as llmOnThinking } from './llm.js';
 import { checkModel } from './modelcheck.js';
 import { exportZip, importZip } from './backup.js';
 import { importVeniceChat } from './veniceimport.js';
 import { DEFAULT_SYSTEM_PROMPT, parseOutline, outlineSections, fileLabel } from './prompts.js';
 
-export const VERSION = '0.5.4';
+export const VERSION = '0.5.5';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const view = $('view');
@@ -91,6 +91,27 @@ wf.onStatus((s) => {
   paintStatus();
   if (s.done) render();
 });
+// Live thinking, shown under the chat progress while a request reasons. Display only:
+// it's never stored, and it's cleared when the request ends.
+const thinking = new Map(); // storyId -> { id, text }
+let thinkFrame = 0;
+llmOnThinking((e) => {
+  if (e.done) { const t = thinking.get(e.tag); if (t && t.id === e.id) thinking.delete(e.tag); }
+  else thinking.set(e.tag, { id: e.id, text: e.text });
+  if (e.tag === cur.storyId && !thinkFrame) thinkFrame = requestAnimationFrame(() => { thinkFrame = 0; paintThinking(); });
+});
+function paintThinking() {
+  const pre = cur.tab === 'chat' && document.querySelector('#chatStatus .think');
+  if (!pre) return;
+  const t = lastStatus.busy ? thinking.get(cur.storyId) : null;
+  pre.hidden = !t?.text;
+  if (!t?.text) { pre.textContent = ''; return; }
+  const stick = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
+  pre.textContent = t.text.length > 6000 ? '…' + t.text.slice(-6000) : t.text;
+  if (stick) pre.scrollTop = pre.scrollHeight;
+  const nearBottom = innerHeight + scrollY >= document.body.scrollHeight - 220;
+  if (nearBottom) window.scrollTo(0, document.body.scrollHeight);
+}
 function paintStatus() {
   const bar = $('statusbar');
   const st = cur.storyId ? lastStatus : {};
@@ -101,7 +122,9 @@ function paintStatus() {
     const nearBottom = innerHeight + scrollY >= document.body.scrollHeight - 160;
     box.hidden = !text;
     box.classList.toggle('error', !!st.error);
-    box.innerHTML = text ? `${st.busy ? '<span class="spin"></span>' : ''}<span class="t">${esc(text)}</span>${st.error && st.details ? '<button class="link" data-st="details">Details</button>' : ''}<button class="link" data-st="stop">${st.busy ? 'Stop' : 'Dismiss'}</button>` : '';
+    if (!box.querySelector('.srow')) box.innerHTML = '<div class="srow"></div><pre class="think" hidden></pre>';
+    box.querySelector('.srow').innerHTML = text ? `${st.busy ? '<span class="spin"></span>' : ''}<span class="t">${esc(text)}</span>${st.error && st.details ? '<button class="link" data-st="details">Details</button>' : ''}<button class="link" data-st="stop">${st.busy ? 'Stop' : 'Dismiss'}</button>` : '';
+    if (!st.busy) paintThinking();
     if (text && nearBottom) window.scrollTo(0, document.body.scrollHeight);
   }
   bar.hidden = !text || !!inChat;

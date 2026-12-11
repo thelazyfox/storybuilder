@@ -43,7 +43,7 @@ export function findUnique(text, needle) {
 }
 
 export async function complete({ settings, storyId, model, system, messages, temperature = 0.8, signal, extra = {}, onDelta }) {
-  const res = await chat(settings, model, { messages: [{ role: 'system', content: system }, ...messages], temperature, ...extra }, { signal, onDelta });
+  const res = await chat(settings, model, { messages: [{ role: 'system', content: system }, ...messages], temperature, ...extra }, { signal, onDelta, tag: storyId });
   await store.addUsage(storyId, model, res.usage);
   if (res.choices[0].finish_reason === 'length') {
     const e = new LLMError(`${model.label} hit its output limit before finishing, so the result was not saved.`);

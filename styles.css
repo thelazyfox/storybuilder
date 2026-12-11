@@ -152,7 +152,7 @@ mark.note-hl.flash { outline: 2px solid var(--acc); }
 details.fold.has-note > summary .fold-name::after { content: " ●"; color: light-dark(#e0b300, #e8c547); font-size: 0.8em; }
 input[type=radio], input[type=checkbox] { accent-color: var(--acc); width: 20px; height: 20px; }
 
-.chat-status { display: flex; gap: 10px; align-items: center; margin-top: 10px; padding: 9px 13px; border-radius: 14px; background: var(--soft); font-size: 14px; }
+.chat-status { display: block; margin-top: 10px; padding: 9px 13px; border-radius: 14px; background: var(--soft); font-size: 14px; }
 .chat-status .t { flex: 1; }
 .chat-status.error { background: light-dark(#fdecea, #3a1a18); color: var(--bad); }
 .chat-status .spin { width: 14px; height: 14px; border: 2px solid var(--acc); border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; flex: none; }
@@ -161,3 +161,6 @@ input[type=radio], input[type=checkbox] { accent-color: var(--acc); width: 20px;
 
 .trace { margin: 6px 0; font-size: 13px; color: var(--muted); }
 .trace pre.raw { white-space: pre-wrap; font-size: 12px; }
+
+.chat-status .srow { display: flex; gap: 10px; align-items: center; }
+.chat-status .think { margin: 8px 0 0; max-height: 30vh; overflow-y: auto; white-space: pre-wrap; font: 12px/1.45 ui-monospace, monospace; color: var(--muted); opacity: .85; border-top: 1px solid var(--line, rgba(127,127,127,.25)); padding-top: 8px; }

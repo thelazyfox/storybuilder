@@ -57,6 +57,10 @@ Plus non-file state:
 - **Sync marker**: the outline version the draft was last synced to.
 - **Chat log**: kept for display only; requests use just the most recent turns.
 
+## Live thinking
+
+Requests stream with Venice's `strip_thinking_response: false`, so a reasoning model's thinking arrives as it's produced (in `reasoning_content`, or inside `<think>` tags in the content, which are split out). While a request thinks, the chat progress box shows the thinking live in a small scrolling window. It is display only: never stored in chat history, files or exports, and cleared when the request ends. Final answers are always stripped of thinking before use.
+
 ## Edits
 
 Every edit (chat, reader notes, outline notes, issue directions, Draft story on an existing draft) is **one request** with everything in front of the model: characters, outline, the full story (left out for outline notes), and the request. There is no tool-calling loop. The model answers with one JSON object:

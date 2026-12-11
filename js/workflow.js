@@ -465,8 +465,8 @@ async function jobHumanize(settings, job, signal) {
     const base = { messages: [{ role: 'system', content: humanizePrompt(skill, path) },
       { role: 'user', content: context({ notes: c.notes, characters: c.characters, outline: c.outline }) + `\n\n${fileBlock(path, f.content)}\n\nEdit only ${path}.` }], temperature: settings.temps.editing };
     let res;
-    try { res = await chat(settings, model, { ...base, response_format: { type: 'json_schema', json_schema: { name: 'edits', strict: true, schema: EDITS_SCHEMA } } }, { signal }); }
-    catch (e) { if (e.status !== 400) throw e; res = await chat(settings, model, { ...base, response_format: { type: 'json_object' } }, { signal }); }
+    try { res = await chat(settings, model, { ...base, response_format: { type: 'json_schema', json_schema: { name: 'edits', strict: true, schema: EDITS_SCHEMA } } }, { signal, tag: storyId }); }
+    catch (e) { if (e.status !== 400) throw e; res = await chat(settings, model, { ...base, response_format: { type: 'json_object' } }, { signal, tag: storyId }); }
     await store.addUsage(storyId, model, res.usage);
     const j = readJSONList(res, 'edits', `Humanizer (${model.label}), ${fileLabel(path, c.outline)}`);
     const change = store.beginChange(storyId, `Humanizer: ${path}`);
@@ -524,8 +524,8 @@ export async function alignParts(storyId) {
     const user = `<outline>\n${c.outline}\n</outline>\n\n<prose>\n${prose}\n</prose>`;
     const base = { messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0 };
     let res;
-    try { res = await chat(settings, model, { ...base, response_format: { type: 'json_schema', json_schema: { name: 'parts', strict: true, schema: ALIGN_SCHEMA } } }, { signal }); }
-    catch (e) { if (e.status !== 400) throw e; res = await chat(settings, model, { ...base, response_format: { type: 'json_object' } }, { signal }); }
+    try { res = await chat(settings, model, { ...base, response_format: { type: 'json_schema', json_schema: { name: 'parts', strict: true, schema: ALIGN_SCHEMA } } }, { signal, tag: storyId }); }
+    catch (e) { if (e.status !== 400) throw e; res = await chat(settings, model, { ...base, response_format: { type: 'json_object' } }, { signal, tag: storyId }); }
     await store.addUsage(storyId, model, res.usage);
     const j = readJSONList(res, 'parts', `Line up parts (${model.label})`);
     const starts = secs.map((s) => (j.parts.find((p) => p.section === s.n)?.start || '').trim());
@@ -678,8 +678,8 @@ async function jobChecks(settings, job, signal) {
 // A JSON-structured request: strict schema where supported, plain JSON otherwise.
 async function structured(settings, model, storyId, body, key, schema, signal, onDelta, who = 'Check') {
   let res;
-  try { res = await chat(settings, model, { ...body, response_format: { type: 'json_schema', json_schema: { name: key, strict: true, schema } } }, { signal, onDelta }); }
-  catch (e) { if (e.status !== 400) throw e; res = await chat(settings, model, { ...body, response_format: { type: 'json_object' } }, { signal, onDelta }); }
+  try { res = await chat(settings, model, { ...body, response_format: { type: 'json_schema', json_schema: { name: key, strict: true, schema } } }, { signal, onDelta, tag: storyId }); }
+  catch (e) { if (e.status !== 400) throw e; res = await chat(settings, model, { ...body, response_format: { type: 'json_object' } }, { signal, onDelta, tag: storyId }); }
   await store.addUsage(storyId, model, res.usage);
   return readJSONList(res, key, `${who} (${model.label})`);
 }

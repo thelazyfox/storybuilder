@@ -13,16 +13,25 @@ function provider(settings, model) {
 
 // With onDelta, the response is streamed and onDelta(textSoFar) is called as
 // content arrives; the return value has the same shape either way.
-export async function chat(settings, model, body, { signal, onDelta } = {}) {
+// Live thinking text, for display only (never stored). Listeners get {tag, id, text} while a
+// request streams its reasoning, and {tag, id, done: true} when it ends.
+const thinkingListeners = new Set();
+export function onThinking(fn) { thinkingListeners.add(fn); return () => thinkingListeners.delete(fn); }
+const emitThinking = (e) => { for (const fn of thinkingListeners) fn(e); };
+let reqSeq = 0;
+
+export async function chat(settings, model, body, { signal, onDelta, tag = null } = {}) {
   const p = provider(settings, model);
   const full = { model: model.id, ...body };
+  // Stream whenever someone could watch the thinking, even if the caller doesn't need deltas.
+  if (!onDelta && tag) onDelta = () => {};
   if (onDelta) { full.stream = true; full.stream_options = { include_usage: true }; }
   // A high ceiling that guards against runaway generation without cutting off real work.
   if (full.max_tokens == null && settings.maxOutputTokens) full.max_tokens = settings.maxOutputTokens;
   // Per-step thinking level (Settings → Thinking level). 'default' leaves it to the model.
   const effort = model.step && settings.thinking?.[model.step];
   if (effort && effort !== 'default') full.reasoning_effort = effort;
-  if (p.venice) full.venice_parameters = { include_venice_system_prompt: false, strip_thinking_response: true, ...(body.venice_parameters || {}) };
+  if (p.venice) full.venice_parameters = { include_venice_system_prompt: false, strip_thinking_response: false, ...(body.venice_parameters || {}) };
   let lastErr;
   for (let attempt = 0; attempt < 4; attempt++) {
     let r;
@@ -41,7 +50,8 @@ export async function chat(settings, model, body, { signal, onDelta } = {}) {
     if (r.ok && onDelta && /event-stream/.test(r.headers.get('content-type') || '')) {
       // A stream can break partway (the provider drops it, or reports an error mid-stream).
       // That's transient: start the request again rather than failing the whole step.
-      try { return await readStream(r, onDelta); }
+      const id = ++reqSeq;
+      try { return await readStream(r, onDelta, tag ? (text) => emitThinking({ tag, id, text }) : null); }
       catch (e) {
         if (e.name === 'AbortError' || signal?.aborted) throw e;
         lastErr = e instanceof LLMError ? e : new LLMError(`${p.name}: the connection dropped mid-answer (${e.message})`);
@@ -49,6 +59,7 @@ export async function chat(settings, model, body, { signal, onDelta } = {}) {
         await sleep(2000 * (attempt + 1));
         continue;
       }
+      finally { if (tag) emitThinking({ tag, id, done: true }); }
     }
     const text = await r.text();
     let json = null;
@@ -68,10 +79,15 @@ export async function chat(settings, model, body, { signal, onDelta } = {}) {
   throw lastErr;
 }
 
-async function readStream(r, onDelta) {
+async function readStream(r, onDelta, onThink) {
   const reader = r.body.getReader();
   const dec = new TextDecoder();
-  let buf = '', content = '', usage = null, finish = null, reasoningChars = 0;
+  let buf = '', content = '', usage = null, finish = null, reasoningChars = 0, reasoning = '';
+  // Some models put their thinking in the content inside <think>…</think>; split it out.
+  const split = (c) => {
+    const m = c.match(/^\s*<think>([\s\S]*?)(<\/think>\s*|$)/i);
+    return m ? { think: m[1], answer: m[2] ? c.slice(m[0].length) : '' } : { think: '', answer: c };
+  };
   const calls = [];
   for (;;) {
     const { value, done } = await reader.read();
@@ -90,8 +106,17 @@ async function readStream(r, onDelta) {
       if (!ch) continue;
       if (ch.finish_reason) finish = ch.finish_reason;
       const d = ch.delta || {};
-      if (d.content) { content += d.content; onDelta(content); }
-      else if (d.reasoning_content || d.reasoning) { reasoningChars += String(d.reasoning_content || d.reasoning).length; onDelta(content, true); }
+      if (d.content) {
+        content += d.content;
+        const sp = split(content);
+        if (sp.think) { onThink?.(reasoning + sp.think); }
+        onDelta(sp.answer, !sp.answer && !!(reasoning || sp.think));
+      } else if (d.reasoning_content || d.reasoning) {
+        const piece = String(d.reasoning_content || d.reasoning);
+        reasoning += piece; reasoningChars += piece.length;
+        onThink?.(reasoning);
+        onDelta(split(content).answer, true);
+      }
       for (const tc of d.tool_calls || []) {
         const c = (calls[tc.index ?? 0] ||= { id: tc.id, type: 'function', function: { name: '', arguments: '' } });
         if (tc.id) c.id = tc.id;
