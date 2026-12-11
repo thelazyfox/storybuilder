@@ -93,6 +93,8 @@ Each pass reports at most **50 issues** (Settings → Most issues reported per p
 
 Later passes see the text as already fixed by earlier passes.
 
+**Step budget**: agent runs work in rounds of N tool steps (20–30 depending on the job). When a round runs out, the agent is told to keep going from where it left off, for up to 5 rounds. A round with no file changes at all stops the run as stuck. If the run stops before finishing, reader notes and pending issues are kept (not marked done), chat says so, and checks don't run.
+
 **Issue notes**: on any open issue, **Add note** says how to handle it and moves it to **Pending** (edit or remove the note there). **Resolve N pending** runs one job the same way as reader notes: step 1 decides whether the directions change the outline/characters and edits them (plan files only); step 2 updates the prose to resolve every issue and match any plan change, including knock-on effects (prose files only). Then the issues are marked resolved and the draft is marked in sync. It does not run checks afterwards.
 
 **Open issues** list: tapping an issue opens a chat turn with the issue and passage preloaded; the author gives instructions; resolving it marks it fixed. **Ignore** marks it ignored, and later passes don't raise it again.

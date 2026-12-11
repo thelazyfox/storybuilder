@@ -140,9 +140,10 @@ export async function send(storyId, text) {
 }
 let statusOutline = null; // set while an agent runs, for readable status text
 function toolStatus(e) {
-  if (e.name === 'search') return `Searching the story files for "${String(e.query || '').slice(0, 60)}", then thinking…`;
+  const n = e.step ? ` · step ${e.step}` : '';
+  if (e.name === 'search') return `Searching the story files for "${String(e.query || '').slice(0, 60)}", then thinking…${n}`;
   const verbs = { read_file: 'Reading', write_file: 'Writing', edit_file: 'Editing', delete_file: 'Deleting', list_files: 'Listing files' };
-  return `${verbs[e.name] || e.name} ${e.path ? fileLabel(e.path, statusOutline) : ''}`.trim() + '…';
+  return `${verbs[e.name] || e.name} ${e.path ? fileLabel(e.path, statusOutline) : ''}`.trim() + '…' + n;
 }
 
 // ---------- ideas → brief → outline ----------
@@ -239,7 +240,7 @@ export async function runJob(storyId) {
       if (job.type === 'draft') await jobDraft(settings, job, signal);
       else if (job.type === 'checks') await jobChecks(settings, job, signal);
       else if (job.type === 'sync') await jobSync(settings, job, signal);
-      else if (job.type === 'notes') await jobNotes(settings, job, signal);
+      else if (job.type === 'notes') { if (await jobNotes(settings, job, signal) === 'stop') job.then = null; }
       else if (job.type === 'issues') await jobIssues(settings, job, signal);
       else if (job.type === 'humanize') await jobHumanize(settings, job, signal);
       // Older saved jobs may still say 'humanize'; the humanizer only runs on demand now.
@@ -351,6 +352,11 @@ async function jobNotes(settings, job, signal) {
         onEvent: (e) => status(storyId, toolStatus(e), { busy: true }) });
     } finally { await report(storyId, await store.commitChange(change)); }
     await store.addChat(storyId, 'assistant', r.final || 'Notes addressed.');
+    if (r.incomplete) {
+      await store.addChat(storyId, 'system', "The notes weren't all addressed, so they're kept. Check the changes above, then Send notes again to finish.");
+      await store.saveJob({ ...job, phase: 'done' });
+      return 'stop';
+    }
     const story = await store.getStory(storyId);
     story.syncedOutline = (await load(storyId)).plan;
     await store.saveStory(story);
@@ -402,6 +408,11 @@ async function jobIssues(settings, job, signal) {
           onEvent: (e) => status(storyId, toolStatus(e), { busy: true }) });
       } finally { await report(storyId, await store.commitChange(change)); }
       await store.addChat(storyId, 'assistant', r.final || 'Issues resolved.');
+      if (r.incomplete) {
+        await store.addChat(storyId, 'system', "The issues weren't all resolved, so they stay in Pending. Check the changes above, then Resolve again to finish.");
+        await store.saveJob({ ...job, phase: 'done' });
+        return;
+      }
       const story = await store.getStory(storyId);
       story.syncedOutline = (await load(storyId)).plan;
       await store.saveStory(story);

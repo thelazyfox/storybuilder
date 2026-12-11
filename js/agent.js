@@ -89,26 +89,35 @@ export async function execTool(storyId, name, args, change, allow = null) {
 }
 
 // Run the loop until the model stops calling tools. Returns the final reply text.
-export async function runAgent({ settings, storyId, model, system, messages, change, temperature = 0.5, maxSteps = 16, onEvent = () => {}, signal, allow = null }) {
+// maxSteps is a round, not a hard stop: when a round runs out, the model is told to
+// carry on, for up to `rounds` rounds. It stops early if a whole round changes nothing.
+export async function runAgent({ settings, storyId, model, system, messages, change, temperature = 0.5, maxSteps = 16, rounds = 5, onEvent = () => {}, signal, allow = null }) {
   const convo = [{ role: 'system', content: system }, ...messages];
-  for (let step = 0; step < maxSteps; step++) {
-    const res = await chat(settings, model, { messages: convo, tools: TOOLS, tool_choice: 'auto', temperature }, { signal });
-    await store.addUsage(storyId, model, res.usage);
-    const m = res.choices[0].message || {};
-    const calls = m.tool_calls || [];
-    convo.push({ role: 'assistant', content: m.content ?? null, ...(calls.length ? { tool_calls: calls } : {}) });
-    if (!calls.length) return { final: (m.content || '').trim(), steps: step + 1 };
-    for (const tc of calls) {
-      let args = {}, out;
-      try { args = JSON.parse(tc.function?.arguments || '{}'); } catch { out = 'ERROR: arguments were not valid JSON'; }
-      if (!out) {
-        onEvent({ type: 'tool', name: tc.function?.name, path: args.path, query: args.query });
-        out = await execTool(storyId, tc.function?.name, args, change, allow);
+  let step = 0;
+  for (let round = 1; round <= rounds; round++) {
+    let edits = 0;
+    for (let k = 0; k < maxSteps; k++, step++) {
+      const res = await chat(settings, model, { messages: convo, tools: TOOLS, tool_choice: 'auto', temperature }, { signal });
+      await store.addUsage(storyId, model, res.usage);
+      const m = res.choices[0].message || {};
+      const calls = m.tool_calls || [];
+      convo.push({ role: 'assistant', content: m.content ?? null, ...(calls.length ? { tool_calls: calls } : {}) });
+      if (!calls.length) return { final: (m.content || '').trim(), steps: step + 1 };
+      for (const tc of calls) {
+        let args = {}, out;
+        try { args = JSON.parse(tc.function?.arguments || '{}'); } catch { out = 'ERROR: arguments were not valid JSON'; }
+        if (!out) {
+          onEvent({ type: 'tool', name: tc.function?.name, path: args.path, query: args.query, step: step + 1 });
+          out = await execTool(storyId, tc.function?.name, args, change, allow);
+          if (/^(write_file|edit_file|delete_file)$/.test(tc.function?.name) && !/^ERROR/.test(out)) edits++;
+        }
+        convo.push({ role: 'tool', tool_call_id: tc.id, content: out });
       }
-      convo.push({ role: 'tool', tool_call_id: tc.id, content: out });
     }
+    if (!edits) break; // a full round without a single change: it's stuck, not busy
+    if (round < rounds) convo.push({ role: 'user', content: `You've used ${step} tool steps. Keep going from where you left off and finish everything that's left. Don't redo finished work. When it's all done, reply without calling tools.` });
   }
-  return { final: '(Stopped after the step limit. Some changes may be incomplete.)', steps: maxSteps };
+  return { final: '(Stopped before finishing: the agent kept working past its step budget or stopped making changes. Some of the work may be incomplete.)', steps: step, incomplete: true };
 }
 
 // One-shot completion without tools.
