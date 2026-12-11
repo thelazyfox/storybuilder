@@ -3,7 +3,6 @@
 const APP_RULES = `You are the writing partner inside Storybuilder, a tool for developing short fiction.
 The author never edits text directly: you make every change to the story's files.
 Files:
-- brief.md: the locked-in story idea
 - characters.md: the cast, kept separate from the outline. One "## Name" entry per character: role, appearance, personality, background, relationships, arc. The outline refers to characters by name and never repeats this list.
 - outline.md: the outline. Sections are "## N. Title" headings followed by beats.
 - notes.md: the author's standing instructions for this story (voice, POV, tense, things to avoid). Always follow them.
@@ -41,10 +40,9 @@ export function fileBlock(path, content) {
   return `<file path="${path}">\n${(content ?? '').trim() || '(empty)'}\n</file>`;
 }
 
-export function context({ brief, characters, outline, notes, story, refs }) {
+export function context({ characters, outline, notes, story, refs }) {
   const parts = [];
   if (notes?.trim()) parts.push(fileBlock('notes.md', notes));
-  if (brief != null) parts.push(fileBlock('brief.md', brief));
   if (characters?.trim()) parts.push(fileBlock('characters.md', characters));
   if (outline != null) parts.push(fileBlock('outline.md', outline));
   if (story != null) parts.push(`<story>\n${story || '(not drafted yet)'}\n</story>`);
@@ -57,13 +55,9 @@ export const P = {
 
 Phase: IDEAS. Talk through possible story ideas with the author. Offer concrete, distinct options and develop the ones they like. Be a sharp, opinionated collaborator, not a yes-man.${ctx ? '\n\nMaterial the author has provided:\n' + ctx : ''}`,
 
-  lockBrief: () => `${B()}
-
-Write brief.md from the conversation: the story idea the author has settled on. Include premise, main characters (one or two lines each), setting, tone, point of view, and the ending if decided. Capture what the author actually chose, not options they rejected. Reply with only the contents of brief.md in markdown, nothing else.`,
-
   charactersDraft: () => `${B()}
 
-Write characters.md for the story in brief.md: the cast, one entry per character. Format exactly:
+Write characters.md for the story idea the author settled on in the conversation (what they actually chose, not options they rejected): the cast, one entry per character. Format exactly:
 # Characters
 ## <Name>
 - Role: …
@@ -76,7 +70,7 @@ Include every named character the story needs, main and supporting. Reply with o
 
   outlineDraft: () => `${B()}
 
-Write outline.md for the story in brief.md, using the cast in characters.md. Refer to characters by name; do not include a character list or character descriptions in the outline. Format exactly:
+Write outline.md for the story idea the author settled on in the conversation (what they actually chose, not options they rejected), using the cast in characters.md. Refer to characters by name; do not include a character list or character descriptions in the outline. Format exactly:
 # <Story title>
 ## 1. <Section title>
 - beats as bullet points: what happens, who is present, what changes, key details to plant or pay off
@@ -172,7 +166,7 @@ Respond only with JSON: {"reply":"...","plan_edits":[{"file":"outline.md","old_t
   // A structural review of the plan alone, run before the prose checks.
   checkOutline: (ignored, cap) => `${B()}
 
-You are reviewing the outline (with characters and brief) before the prose is checked. There is no prose here; judge the plan itself.
+You are reviewing the outline (with characters) before the prose is checked. There is no prose here; judge the plan itself.
 Focus: STRUCTURE: does the plan hold together; pacing across parts; each part's purpose; setups that pay off and payoffs that are set up; motivations that make sense; contradictions between parts or with characters.md; whether the ending lands; parts that drag, rush, repeat or are missing a needed beat.
 Report real problems only; an empty list is a fine answer, and minor quibbles are not worth stopping for. Report at most ${cap}, the most important first. For each:
 - where: the part(s) involved, e.g. "Part 3" or "Parts 2 and 6", or "Characters", or "Whole outline"
@@ -204,7 +198,7 @@ export const EDITS_SCHEMA = {
 function checkFocus(type, custom) {
   return {
     structural: 'STRUCTURE: does the story follow the outline; pacing; scene purpose; setup and payoff; whether the ending lands; sections that drag or rush; missing or redundant beats.',
-    continuity: 'CONTINUITY: facts that contradict each other, characters.md, or the brief/outline (names, physical details, timeline, locations, objects, who knows what), dropped threads, characters acting on knowledge they lack, POV or tense slips.',
+    continuity: 'CONTINUITY: facts that contradict each other, characters.md, or the outline (names, physical details, timeline, locations, objects, who knows what), dropped threads, characters acting on knowledge they lack, POV or tense slips.',
     prose: 'PROSE: clumsy sentences, dialogue that sounds wrong, passages that tell instead of show, tics repeated across sections.',
     custom: custom || 'Anything the author would want fixed.',
   }[type] || type;
@@ -296,7 +290,6 @@ export function normalizeOutline(md, fallbackTitle) {
 export function fileLabel(path, outline) {
   if (path === 'outline.md') return 'Outline';
   if (path === 'characters.md') return 'Characters';
-  if (path === 'brief.md') return 'Brief';
   if (path === 'notes.md') return 'Story instructions';
   const m = String(path).match(/^story\/(\d+)\.md$/);
   if (!m) return path;

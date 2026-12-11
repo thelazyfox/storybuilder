@@ -1,6 +1,6 @@
 # Storybuilder
 
-A personal harness for developing short fiction on Android. You give instructions; an AI agent edits the brief, outline and story files, which are stored on the device so they never degrade the way a long chat does.
+A personal harness for developing short fiction on Android. You give instructions; an AI agent edits the outline, characters and story files, which are stored on the device so they never degrade the way a long chat does.
 
 Spec: [SPEC.md](SPEC.md)
 

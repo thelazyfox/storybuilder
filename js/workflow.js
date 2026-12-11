@@ -1,4 +1,4 @@
-// The story workflow: ideas → brief → outline → draft → checks → read → revise/sync.
+// The story workflow: ideas → characters + outline → draft → checks → read → revise/sync.
 import * as store from './store.js';
 import { P, context, fileBlock, parseOutline, sectionPath, planOf, ISSUE_SCHEMA, OUTLINE_CHECK_SCHEMA, EDIT_SCHEMA, humanizePrompt, EDITS_SCHEMA, fileLabel } from './prompts.js';
 import { complete, findUnique, PATH_RE, shrinks, words } from './agent.js';
@@ -63,24 +63,24 @@ async function guard(storyId, fn) {
 // ---------- context ----------
 export async function load(storyId) {
   const story = await store.getStory(storyId);
-  const [brief, outline, notes, characters] = await Promise.all(['brief.md', 'outline.md', 'notes.md', 'characters.md'].map((p) => store.readFile(storyId, p)));
+  // brief.md from older stories is left in storage but no longer read or used.
+  const [outline, notes, characters] = await Promise.all(['outline.md', 'notes.md', 'characters.md'].map((p) => store.readFile(storyId, p)));
   const sections = await store.sectionFiles(storyId);
   statusOutline = outline;
-  return { story, brief, outline, notes, characters, plan: planOf(outline, characters), sections, storyText: await store.fullStory(storyId) };
+  return { story, outline, notes, characters, plan: planOf(outline, characters), sections, storyText: await store.fullStory(storyId) };
 }
 async function refsFor(story) {
   const out = [];
   for (const id of story.refs || []) {
     const r = await store.getStory(id);
     if (!r) continue;
-    const text = (await store.fullStory(id)) || (await store.readFile(id, 'brief.md')) || '';
+    const text = (await store.fullStory(id)) || (await store.readFile(id, 'outline.md')) || '';
     if (text) out.push({ title: r.title, text });
   }
   return out;
 }
 export function phaseOf(c) {
-  if (!c.brief) return 'ideas';
-  if (!c.outline) return 'outline';
+  if (!c.outline?.trim()) return 'ideas';
   if (!c.sections.length) return 'outline';
   return 'revise';
 }
@@ -125,51 +125,35 @@ export async function send(storyId, text) {
   return r === 'job' ? runJob(storyId) : r;
 }
 let statusOutline = null; // set while an agent runs, for readable status text
-// ---------- ideas → brief → outline ----------
+// ---------- ideas → characters + outline ----------
+// Lock idea drafts characters.md, then outline.md, straight from the ideas chat.
 export async function lockIdea(storyId) {
-  const settings = await store.getSettings();
-  return guard(storyId, async (signal) => {
-    const c = await load(storyId);
-    const model = store.stepModel(settings, c.story, 'ideas');
-    const log = (await store.chatLog(storyId)).filter((m) => m.role === 'user' || m.role === 'assistant').slice(-40)
-      .map((m) => ({ role: m.role, content: m.content }));
-    if (!log.length) throw new Error('Talk through an idea first.');
-    status(storyId, 'Writing the brief…', { busy: true });
-    const brief = await complete({ settings, storyId, model, signal, temperature: 0.4,
-      onDelta: (t) => status(storyId, `Writing the brief · ${words(t).toLocaleString()} words`, { busy: true }),
-      system: P.lockBrief() + (c.notes ? '\n\n' + context({ notes: c.notes }) : ''),
-      messages: [...log, { role: 'user', content: 'Write brief.md for the idea we settled on.' }] });
-    const change = store.beginChange(storyId, 'Lock idea');
-    await store.writeFile(storyId, 'brief.md', stripFence(brief), change);
-    await store.commitChange(change);
-    await store.addChat(storyId, 'system', 'Idea locked. Brief saved.');
-  });
-}
-
-export async function draftOutline(storyId) {
   const settings = await store.getSettings();
   return guard(storyId, async (signal) => {
     let c = await load(storyId);
     const model = store.stepModel(settings, c.story, 'outline');
+    const log = (await store.chatLog(storyId)).filter((m) => m.role === 'user' || m.role === 'assistant').slice(-40)
+      .map((m) => ({ role: m.role, content: m.content }));
+    if (!log.length) throw new Error('Talk through an idea first.');
     const change = store.beginChange(storyId, 'Draft characters and outline');
     try {
       if (!c.characters?.trim()) {
         status(storyId, 'Drafting the characters…', { busy: true });
         const chars = await complete({ settings, storyId, model, signal, temperature: 0.7,
           onDelta: (t) => status(storyId, `Drafting the characters · ${words(t).toLocaleString()} words`, { busy: true }),
-          system: P.charactersDraft() + '\n\n' + context({ notes: c.notes, brief: c.brief }),
-          messages: [{ role: 'user', content: 'Write the characters.' }] });
+          system: P.charactersDraft() + (c.notes ? '\n\n' + context({ notes: c.notes }) : ''),
+          messages: [...log, { role: 'user', content: 'Write characters.md for the idea we settled on.' }] });
         await store.writeFile(storyId, 'characters.md', stripFence(chars), change);
         c = await load(storyId);
       }
       status(storyId, 'Drafting the outline…', { busy: true });
       const outline = await complete({ settings, storyId, model, signal, temperature: 0.7,
         onDelta: (t) => status(storyId, `Drafting the outline · ${words(t).toLocaleString()} words`, { busy: true }),
-        system: P.outlineDraft() + '\n\n' + context({ notes: c.notes, brief: c.brief, characters: c.characters }),
-        messages: [{ role: 'user', content: 'Write the outline.' }] });
+        system: P.outlineDraft() + '\n\n' + context({ notes: c.notes, characters: c.characters }),
+        messages: [...log, { role: 'user', content: 'Write outline.md for the idea we settled on.' }] });
       await store.writeFile(storyId, 'outline.md', stripFence(outline), change);
     } finally { await store.commitChange(change); }
-    await store.addChat(storyId, 'system', 'Characters and outline drafted. Give feedback in chat, or leave notes on the Outline tab.');
+    await store.addChat(storyId, 'system', 'Idea locked: characters and outline drafted. Give feedback in chat, or leave notes on the Outline tab.');
   });
 }
 
@@ -261,7 +245,7 @@ async function jobDraft(settings, job, signal) {
     const label = `Drafting section ${s.n} of ${sections.length}: ${s.title}`;
     const prose = await complete({ settings, storyId, model, signal, temperature: settings.temps.writing,
       onDelta: (t) => status(storyId, `${label} · ${words(t).toLocaleString()} words`, { busy: true, progress: [job.i, sections.length] }),
-      system: P.draftSection(s.n, s.title, sections.length) + '\n\n' + context({ notes: c.notes, brief: c.brief, characters: c.characters, outline: c.outline, story: sofar }),
+      system: P.draftSection(s.n, s.title, sections.length) + '\n\n' + context({ notes: c.notes, characters: c.characters, outline: c.outline, story: sofar }),
       messages: [{ role: 'user', content: `Write section ${s.n}: ${s.title}` }] });
     const change = store.beginChange(storyId, `Draft section ${s.n}`);
     await store.writeFile(storyId, sectionPath(s.n), cleanProse(prose), change);
@@ -291,7 +275,7 @@ async function jobEdit(settings, job, signal) {
   const hasProse = c.sections.length > 0;
   const prose = job.proseAllowed && hasProse;
   const sysText = P.edit({ source: job.source, planLocked: !!job.planLocked, proseAllowed: !!job.proseAllowed, hasProse })
-    + '\n\nCurrent files:\n' + context({ notes: c.notes, brief: c.brief, characters: c.characters, outline: c.outline, story: job.withStory && hasProse ? c.storyText : null })
+    + '\n\nCurrent files:\n' + context({ notes: c.notes, characters: c.characters, outline: c.outline, story: job.withStory && hasProse ? c.storyText : null })
     + (prose && job.oldPlan && job.oldPlan.trim() !== c.plan ? `\n\nThe plan the prose was written from:\n<old_plan>\n${job.oldPlan}\n</old_plan>` : '');
   const messages = [{ role: 'system', content: sysText }, ...(job.messages || []), { role: 'user', content: job.request }];
   const body = { messages, temperature: settings.temps.editing };
@@ -605,7 +589,7 @@ async function outlineCheck(settings, job, signal) {
   try {
     j = await structured(settings, model, storyId, {
       messages: [{ role: 'system', content: P.checkOutline(ignored, settings.checks.maxIssues || 50) },
-        { role: 'user', content: context({ notes: c.notes, brief: c.brief, characters: c.characters, outline: c.outline }) }],
+        { role: 'user', content: context({ notes: c.notes, characters: c.characters, outline: c.outline }) }],
       temperature: settings.temps.checks }, 'problems', OUTLINE_CHECK_SCHEMA, signal, (t, th) => { got = t.length; thinking = !!th && !t; }, 'Outline check');
   } finally { clearInterval(timer); }
   const problems = j.problems.filter((p) => p && p.problem);
@@ -653,7 +637,7 @@ async function jobChecks(settings, job, signal) {
     try {
       j = await structured(settings, model, storyId, {
         messages: [{ role: 'system', content: P.check(pass.type, settings.checks.custom, ignored, settings.checks.maxIssues || 50) },
-          { role: 'user', content: context({ notes: c.notes, brief: c.brief, characters: c.characters, outline: c.outline, story: c.storyText }) }],
+          { role: 'user', content: context({ notes: c.notes, characters: c.characters, outline: c.outline, story: c.storyText }) }],
         temperature: settings.temps.checks }, 'issues', ISSUE_SCHEMA, signal, (t, th) => { got = t.length; thinking = !!th && !t; });
     } finally { clearInterval(timer); }
     const found = j.issues.filter((i) => i && i.problem);

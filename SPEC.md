@@ -43,7 +43,6 @@ A **library** of stories. Each story has:
 
 | File | Purpose |
 |---|---|
-| `brief.md` | The locked-in story idea |
 | `characters.md` | The cast, kept separate from the outline: one entry per character |
 | `outline.md` | The outline, section by section; refers to characters by name |
 | `story/NN.md` | One file per section or scene, numbered in reading order |
@@ -60,7 +59,7 @@ Plus non-file state:
 
 ## Edits
 
-Every edit (chat, reader notes, outline notes, issue directions, Draft story on an existing draft) is **one request** with everything in front of the model: brief, characters, outline, the full story (left out for outline notes), and the request. There is no tool-calling loop. The model answers with one JSON object:
+Every edit (chat, reader notes, outline notes, issue directions, Draft story on an existing draft) is **one request** with everything in front of the model: characters, outline, the full story (left out for outline notes), and the request. There is no tool-calling loop. The model answers with one JSON object:
 - `reply`: the answer, or what it changed.
 - `plan_edits`: `{file, old_text, new_text}` targeted changes to outline.md or characters.md. `outline`, `characters`: the complete new file, only when nearly all of it changes. The prompt tells the model to output only what changes and never repeat unchanged text. (Plan fields are empty when updating a draft to the outline.)
 - `part_map`: when parts are added, removed or reordered, the old file each new part continues from (0 = new). The app renumbers the prose files.
@@ -71,15 +70,15 @@ The app applies it all in one change group with a change report and Undo. Edits 
 ## Workflow
 
 ### 1. Ideas
-Chat to explore story ideas. Inputs: the author's prompt and optionally one or more reference stories. **Lock idea** asks the agent to write `brief.md` from the conversation.
+Chat to explore story ideas. Inputs: the author's prompt and optionally one or more reference stories. **Lock idea** drafts `characters.md`, then `outline.md`, straight from the conversation. (There is no brief: an earlier version wrote `brief.md` first, but the outline and characters supersede it. Older stories' brief files stay in storage, unread and not shown.)
 
 ### 2. Outline
-**Draft characters and outline** writes `characters.md`, then `outline.md`, from the brief. The Outline tab shows the characters above the outline, each character and each outline section as a foldable block (fold state remembered, Expand all / Collapse all, prose word count per section); both take notes for the agent. Changes to either mark the draft out of sync. Each piece of feedback is a chat turn that edits `outline.md` in place. The outline view always shows the current file. Loop until satisfied.
+The Outline tab shows the characters above the outline, each character and each outline section as a foldable block (fold state remembered, Expand all / Collapse all, prose word count per section); both take notes for the agent. Changes to either mark the draft out of sync. Each piece of feedback is a chat turn that edits `outline.md` in place. The outline view always shows the current file. Loop until satisfied.
 
 **Outline notes**: select text in the outline, add a note; **Send notes** applies them all to the outline/characters in one edit request. Outline notes never touch prose and never trigger drafting or syncing; those stay manual so the outline can go through several rounds first.
 
 ### 3. Draft
-**Draft story**, one tap: writes each section to `story/NN.md` in sequence, one request per section, each with the outline, brief, notes and everything drafted so far. Then runs the check pipeline automatically. Sets the sync marker.
+**Draft story**, one tap: writes each section to `story/NN.md` in sequence, one request per section, each with the outline, characters, notes and everything drafted so far. Then runs the check pipeline automatically. Sets the sync marker.
 
 ### 3b. Humanizer
 On demand only: **Run humanizer** on the Issues tab. A fiction adaptation of the [Humanizer](https://github.com/blader/humanizer) skill (`skills/humanizer/FICTION.md`; the original is kept alongside) runs over each part as targeted edits (exact passage → rewrite) applied by the app. Its length policy: description is never padding; only restating, inflating or staging words may be trimmed. The author's system prompt still wins. Edits that cut a long passage by more than 40% are held in Open issues. The instructions are editable in Settings (Reset restores the bundled version). Each applied edit is logged as a fixed issue and shows in the change report. It has its own model setting.
@@ -87,10 +86,10 @@ On demand only: **Run humanizer** on the Issues tab. A fiction adaptation of the
 ### 4. Checks
 A **pipeline** is a list of passes. Each pass has a check type (structural, continuity, or custom prompt) and a model; the pipeline repeats N times. One tap runs it all.
 
-**Outline check first** (on by default): before any prose pass, one structural review of the outline, characters and brief. If it finds problems, they go to Open issues (labelled Outline, type "outline structure"), the prose checks are skipped, and chat says to fix the outline and Draft story again. A plan that passed is remembered and not re-checked until it changes. **Check outline** on the Issues tab runs this review on its own, any time (also before any prose exists), and always re-checks.
+**Outline check first** (on by default): before any prose pass, one structural review of the outline and characters. If it finds problems, they go to Open issues (labelled Outline, type "outline structure"), the prose checks are skipped, and chat says to fix the outline and Draft story again. A plan that passed is remembered and not re-checked until it changes. **Check outline** on the Issues tab runs this review on its own, any time (also before any prose exists), and always re-checks.
 
 Each pass reports at most **50 issues** (Settings → Most issues reported per pass), most important first; later passes catch the rest. Each pass:
-1. One request with the full story, outline, characters and brief returns structured issues: `{file, quote, problem, fix_type: auto | needs_author, replacement}`. Problems spanning parts are reported once per passage; problems that point at no passage (a missing beat) have an empty file and go to Open issues. Elapsed time and tokens stream in the status bar. (A find-then-fix split was tried and dropped: the second round of thinking made checks slower overall.)
+1. One request with the full story, outline and characters returns structured issues: `{file, quote, problem, fix_type: auto | needs_author, replacement}`. Problems spanning parts are reported once per passage; problems that point at no passage (a missing beat) have an empty file and go to Open issues. Elapsed time and tokens stream in the status bar. (A find-then-fix split was tried and dropped: the second round of thinking made checks slower overall.)
 2. Applies `auto` issues immediately as one snapshot group per pass (with a change report), logged as fixed. Fixes that would cut text are held for the author.
 3. Adds `needs_author` issues to **Open issues**, deduplicated against existing open and ignored issues.
 
@@ -115,7 +114,7 @@ A reader view with part headings that mirror the outline (number and section tit
 
 Before importing, a sheet asks what to bring in (outline, characters and prose; or outline and characters only) and takes optional **instructions for the importer**, which override the defaults (e.g. how to combine an older and a newer outline).
 
-Import an exported Venice chat (the .txt export; JSON chat exports also work) as a new story. The importer searches the file for the conversation rather than assuming one exact format. A model (the Outline step's model) identifies the title, brief, latest outline, standing style instructions, and which assistant messages hold the final accepted prose for each section, with the exact first and last words of each. The app copies that prose verbatim into `story/NN.md`; the model never rewrites it. Sections whose boundaries can't be matched use the whole message and are flagged. The imported outline is then normalized to `## N. Title` headings (beats untouched), and if the prose parts still don't match the outline's sections, the import runs **Line up parts** automatically.
+Import an exported Venice chat (the .txt export; JSON chat exports also work) as a new story. The importer searches the file for the conversation rather than assuming one exact format. A model (the Outline step's model) identifies the title, characters, latest outline, standing style instructions, and which assistant messages hold the final accepted prose for each section, with the exact first and last words of each. The app copies that prose verbatim into `story/NN.md`; the model never rewrites it. Sections whose boundaries can't be matched use the whole message and are flagged. The imported outline is then normalized to `## N. Title` headings (beats untouched), and if the prose parts still don't match the outline's sections, the import runs **Line up parts** automatically.
 
 ## Backup
 

@@ -94,10 +94,9 @@ function titleOf(json) {
 
 const SCHEMA = {
   type: 'object', additionalProperties: false,
-  required: ['title', 'brief', 'characters', 'outline', 'segments', 'notes'],
+  required: ['title', 'characters', 'outline', 'segments', 'notes'],
   properties: {
     title: { type: 'string' },
-    brief: { type: 'string' },
     characters: { type: 'string' },
     outline: { type: 'string' },
     notes: { type: 'string' },
@@ -114,7 +113,6 @@ const SCHEMA = {
 const PROMPT = `You are importing a story that an author developed in a chat with an AI. The transcript's messages are numbered [#N].
 Work out the final state of the story and reply with JSON:
 - title: the story's title (make one up from the content if none was given)
-- brief: brief.md, a short markdown summary of the settled idea: premise, main characters, setting, tone, point of view
 - characters: characters.md, the cast, kept out of the outline. Take every character description from the chat (including any character list that sits inside the outline) and keep all their details. Format:
   # Characters
   ## <Name>
@@ -161,7 +159,7 @@ export async function importVeniceChat(file, onStep = () => {}, opts = {}) {
   const model = store.stepModel(settings, null, 'outline');
   const transcript = msgs.map((m, i) => `[#${i}] ${m.role.toUpperCase()}:\n${m.text}`).join('\n\n');
   let sys = PROMPT + (settings.systemPrompt?.trim() ? `\n\nThe author's standing instructions (follow them):\n${settings.systemPrompt.trim()}` : '');
-  if (outlineOnly) sys += '\n\nThis import is for the plan only: produce title, brief, characters, outline and notes, and return an empty segments list. Do not look for prose.';
+  if (outlineOnly) sys += '\n\nThis import is for the plan only: produce title, characters, outline and notes, and return an empty segments list. Do not look for prose.';
   if (opts.instructions?.trim()) sys += `\n\nThe author's instructions for this import. They take priority over the defaults above, including where to find the outline and how to combine versions of it:\n${opts.instructions.trim()}`;
   const base = { messages: [{ role: 'system', content: sys }, { role: 'user', content: transcript }], temperature: 0.1 };
   const t0 = Date.now();
@@ -209,7 +207,6 @@ export async function importVeniceChat(file, onStep = () => {}, opts = {}) {
     else approx++;
     await store.writeFile(story.id, sectionPath(i + 1), text.trim() + '\n', change);
   }
-  if (out.brief) await store.writeFile(story.id, 'brief.md', out.brief.trim() + '\n', change);
   if (out.characters?.trim()) await store.writeFile(story.id, 'characters.md', out.characters.trim() + '\n', change);
   if (out.outline) await store.writeFile(story.id, 'outline.md', out.outline.trim() + '\n', change);
   if (out.notes?.trim()) await store.writeFile(story.id, 'notes.md', out.notes.trim() + '\n', change);

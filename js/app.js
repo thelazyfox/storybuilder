@@ -7,7 +7,7 @@ import { exportZip, importZip } from './backup.js';
 import { importVeniceChat } from './veniceimport.js';
 import { DEFAULT_SYSTEM_PROMPT, parseOutline, outlineSections, fileLabel } from './prompts.js';
 
-export const VERSION = '0.5.2';
+export const VERSION = '0.5.3';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const view = $('view');
@@ -153,7 +153,7 @@ async function renderLibrary() {
   for (const s of stories) {
     const c = await wf.load(s.id);
     const words = await store.wordCount(s.id);
-    const phase = { ideas: 'Ideas', outline: c.outline ? 'Outline' : 'Brief', revise: 'Draft' }[wf.phaseOf(c)];
+    const phase = { ideas: 'Ideas', outline: 'Outline', revise: 'Draft' }[wf.phaseOf(c)];
     rows.push(`<a class="card story-item" href="#/s/${esc(s.id)}"><div class="row"><h3>${esc(s.title)}</h3><span class="badge">${phase}</span></div>
       <div class="muted">${words ? words.toLocaleString() + ' words · ' : ''}${ago(s.updated)}${wf.outOfSync(c) ? ' · <span class="badge warn">Out of sync</span>' : ''}</div></a>`);
   }
@@ -277,10 +277,8 @@ async function tabChat(c, resume) {
   const acts = [];
   const dis = busy ? 'disabled' : '';
   if (phase === 'ideas') {
-    acts.push(`<button class="btn pri sm" id="aLock" ${dis || (log.some((m) => m.role === 'user') ? '' : 'disabled')}>Lock idea</button>`);
+    acts.push(`<button class="btn pri sm" id="aLock" ${dis || (log.some((m) => m.role === 'user') ? '' : 'disabled')}>Lock idea: draft characters and outline</button>`);
     acts.push(`<button class="btn sm" id="aRefs" ${dis}>References (${(c.story.refs || []).length})</button>`);
-  } else if (!c.outline) {
-    acts.push(`<button class="btn pri sm" id="aOutline" ${dis}>Draft characters and outline</button>`);
   } else if (!c.sections.length) {
     acts.push(`<button class="btn pri sm" id="aDraft" ${dis}>Draft story</button>`);
     if (oNotes.length) acts.push(`<button class="btn sm" id="aONotes" ${dis}>Send ${oNotes.length} outline note${oNotes.length > 1 ? 's' : ''}</button>`);
@@ -290,8 +288,8 @@ async function tabChat(c, resume) {
     if (notes.length) acts.push(`<button class="btn pri sm" id="aNotes" ${dis}>Send ${notes.length} story note${notes.length > 1 ? 's' : ''}</button>`);
   }
   const hint = {
-    ideas: 'Talk through story ideas. When one is settled, lock it in.',
-    outline: c.outline ? 'Give feedback on the outline. When it\'s right, draft the story.' : 'The brief is saved. Draft the outline next.',
+    ideas: 'Talk through story ideas. When one is settled, lock it in to draft the characters and outline.',
+    outline: 'Give feedback on the outline. When it\'s right, draft the story.',
     revise: 'Tell the agent what to change in the story or the outline.',
   }[phase];
   view.innerHTML = `${resume}
@@ -318,9 +316,8 @@ async function tabChat(c, resume) {
   };
   $('sendBtn').onclick = sendNow;
   window.scrollTo(0, document.body.scrollHeight);
-  $('aLock')?.addEventListener('click', () => act(id, () => wf.lockIdea(id)));
+  $('aLock')?.addEventListener('click', () => act(id, async () => { await wf.lockIdea(id); await titleFromOutline(id); }));
   $('aRefs')?.addEventListener('click', () => refsSheet(c.story));
-  $('aOutline')?.addEventListener('click', () => act(id, async () => { await wf.draftOutline(id); await titleFromOutline(id); }));
   $('aDraft')?.addEventListener('click', () => draftStoryClick(c));
   $('aSync')?.addEventListener('click', () => draftStoryClick(c));
   $('aNotes')?.addEventListener('click', () => act(id, () => wf.sendNotes(id, 'story')));
@@ -381,7 +378,6 @@ async function tabOutline(c, resume) {
       <div class="card" data-file="characters.md"><h3 class="fold-title">Characters</h3>${c.characters?.trim() ? foldDoc(c.characters, { id, file: 'characters.md' }) : '<p class="muted">No characters yet. They\'re drafted along with the outline, or ask for them in Chat.</p>'}</div>
       <div class="card" data-file="outline.md">${c.outline ? foldDoc(c.outline, { id, file: 'outline.md', words: secWords }) : '<p class="muted">No outline yet.</p>'}</div>
     </div>
-    <details class="card"><summary>Brief</summary><div class="md" style="margin-top:10px">${c.brief ? md(c.brief) : '<p class="muted">No brief yet. Lock an idea in Chat.</p>'}</div></details>
     <p class="muted">Select text in the characters or outline to leave a note for the agent, or describe a change in Chat.</p>
     <button class="btn pri fab" id="noteFab" hidden>Note for agent</button>`;
   $('oSend')?.addEventListener('click', () => act(id, () => wf.sendNotes(id, 'outline')));
