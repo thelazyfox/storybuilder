@@ -10,7 +10,7 @@ export const TOOLS = [
   fn('list_files', 'List the story files with their word counts.', {}),
   fn('read_file', 'Read a file.', { path: str() }, ['path']),
   fn('write_file', 'Create or completely replace a file with the given content.', { path: str(), content: str() }, ['path', 'content']),
-  fn('edit_file', 'Replace one passage in a file. old_text must match exactly one place in the file; include enough surrounding text to make it unique.', { path: str(), old_text: str(), new_text: str() }, ['path', 'old_text', 'new_text']),
+  fn('edit_file', 'Replace passages in a file. Give old_text/new_text for one change, or edits for several changes to the same file in one call. Each old_text must match exactly one place in the file (include enough surrounding text to make it unique).', { path: str(), old_text: str(), new_text: str(), edits: { type: 'array', items: { type: 'object', properties: { old_text: str(), new_text: str() }, required: ['old_text', 'new_text'] } } }, ['path']),
   fn('delete_file', 'Delete a story/NN.md file (e.g. when sections are removed).', { path: str() }, ['path']),
 ];
 function fn(name, description, properties, required = []) {
@@ -38,7 +38,21 @@ export function findUnique(text, needle) {
   const hits = [...text.matchAll(re)];
   if (hits.length === 1) return { start: hits[0].index, end: hits[0].index + hits[0][0].length };
   if (hits.length > 1) return { error: `found ${hits.length} times; include more surrounding text so it matches once` };
-  return { error: 'text not found; read the file and copy the passage exactly' };
+  return { error: 'text not found' };
+}
+
+// For a failed edit: the paragraph that shares the most words with what the model
+// was looking for, so it can retry without re-reading the whole file.
+function closest(text, needle) {
+  const want = new Set(String(needle || '').toLowerCase().match(/[a-z']+/g) || []);
+  if (!want.size) return '';
+  let best = null, score = 0;
+  for (const para of text.split(/\n\s*\n|\n/)) {
+    const w = para.toLowerCase().match(/[a-z']+/g) || [];
+    const sc = w.filter((x) => want.has(x)).length / Math.max(want.size, 1);
+    if (sc > score) { score = sc; best = para; }
+  }
+  return best && score >= 0.4 ? `. The closest passage in the file is:\n<<<\n${best}\n>>>\nCopy old_text from it exactly.` : '';
 }
 
 export async function execTool(storyId, name, args, change, allow = null) {
@@ -63,12 +77,20 @@ export async function execTool(storyId, name, args, change, allow = null) {
       return `OK: wrote ${p}`;
     }
     case 'edit_file': {
-      const c = await store.readFile(storyId, p);
+      let c = await store.readFile(storyId, p);
       if (c == null) return `ERROR: ${p} does not exist`;
-      const hit = findUnique(c, String(args.old_text ?? ''));
-      if (hit.error) return `ERROR: old_text ${hit.error}`;
-      await store.writeFile(storyId, p, c.slice(0, hit.start) + String(args.new_text ?? '') + c.slice(hit.end), change);
-      return `OK: edited ${p}`;
+      const list = Array.isArray(args.edits) && args.edits.length ? args.edits : [{ old_text: args.old_text, new_text: args.new_text }];
+      const res = [];
+      let ok = 0;
+      list.forEach((e, i) => {
+        const tag = list.length > 1 ? `edit ${i + 1}: ` : '';
+        const hit = findUnique(c, String(e?.old_text ?? ''));
+        if (hit.error) { res.push(`ERROR: ${tag}old_text ${hit.error}${/not found/.test(hit.error) ? closest(c, e?.old_text) : ''}`); return; }
+        c = c.slice(0, hit.start) + String(e?.new_text ?? '') + c.slice(hit.end);
+        ok++; res.push(`OK: ${tag}applied`);
+      });
+      if (ok) await store.writeFile(storyId, p, c, change);
+      return res.join('\n') + (ok ? `\n${p} saved. The rest of the file is unchanged; no need to re-read it.` : '');
     }
     case 'delete_file':
       if (!/^story\//.test(p)) return 'ERROR: only story/NN.md files can be deleted';

@@ -34,7 +34,7 @@ const B = () => APP_RULES + (userSystem?.trim() ? `\n\nThe author's standing ins
 
 const TOOLS_RULES = `Make changes only with the tools. Never paste file contents or edits into your reply.
 When you talk to the author, name files the way they think of them ("the outline", "the characters", "part 6") rather than by file path.
-The full current text of every file is in front of you, so don't go looking for passages: copy old_text straight from the files shown. Prefer edit_file for targeted changes; use write_file to replace a whole file. Use read_file only to see a file again after you've changed it. If an edit_file call fails, read that file once and retry with text copied from it.
+The full text of every file is in front of you, so don't go looking for passages: copy old_text straight from the files shown. Your edits are applied exactly as sent, so don't re-read files to check them. Prefer edit_file for targeted changes, and put all the changes to one file in a single edit_file call (with edits); use write_file to replace a whole file. You can make several tool calls in one reply. If an edit fails, the error shows the closest passage; retry from that, and read the file only if it doesn't help.
 When you're done, reply with one or two sentences saying what you changed.`;
 
 export function fileBlock(path, content) {
