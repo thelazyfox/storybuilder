@@ -1,6 +1,6 @@
 // The story workflow: ideas → brief → outline → draft → checks → read → revise/sync.
 import * as store from './store.js';
-import { P, context, fileBlock, parseOutline, sectionPath, planOf, ISSUE_SCHEMA, humanizePrompt, EDITS_SCHEMA, fileLabel } from './prompts.js';
+import { P, context, fileBlock, parseOutline, sectionPath, planOf, ISSUE_SCHEMA, OUTLINE_CHECK_SCHEMA, humanizePrompt, EDITS_SCHEMA, fileLabel } from './prompts.js';
 import { runAgent, complete, findUnique, PATH_RE, PLAN_FILES, PROSE_FILES, shrinks, words } from './agent.js';
 import { chat, parseJSONLoose, readJSONList } from './llm.js';
 import * as db from './db.js';
@@ -506,8 +506,57 @@ export function fingerprint(file, quote) {
   return file + '|' + (quote || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 120);
 }
 
+// Structural review of the plan before the prose checks. Returns false (and reports)
+// if the outline has problems, so the prose checks don't run on a broken plan.
+async function outlineCheck(settings, job, signal) {
+  const { storyId } = job;
+  const c = await load(storyId);
+  if (!c.outline.trim()) return true;
+  // Skip when this exact plan already passed.
+  if (c.story.outlineCheckedOk === c.plan) return true;
+  const pass = job.passes.find((p) => p.type === 'structural') || job.passes[0];
+  const model = { ...(store.modelByKey(settings, pass.model) || settings.models[0]), step: 'checks' };
+  const existing = await store.issues(storyId);
+  const ignored = existing.filter((i) => i.status === 'ignored' && i.file === 'outline.md');
+  let got = 0, thinking = false;
+  const t0 = Date.now();
+  const tick = () => status(storyId, `Checking the outline's structure (${model.label}) · ${Math.round((Date.now() - t0) / 1000)}s${got ? ` · ${Math.round(got / 4)} tokens` : thinking ? ' · thinking' : ''}`, { busy: true });
+  const timer = setInterval(tick, 1000); tick();
+  let j;
+  try {
+    j = await structured(settings, model, storyId, {
+      messages: [{ role: 'system', content: P.checkOutline(ignored, settings.checks.maxIssues || 50) },
+        { role: 'user', content: context({ notes: c.notes, brief: c.brief, characters: c.characters, outline: c.outline }) }],
+      temperature: settings.temps.checks }, 'problems', OUTLINE_CHECK_SCHEMA, signal, (t, th) => { got = t.length; thinking = !!th && !t; }, 'Outline check');
+  } finally { clearInterval(timer); }
+  const problems = j.problems.filter((p) => p && p.problem);
+  const story = await store.getStory(storyId);
+  if (!problems.length) {
+    story.outlineCheckedOk = c.plan; await store.saveStory(story);
+    await store.addChat(storyId, 'system', 'Outline check: no structural problems. Checking the prose…');
+    return true;
+  }
+  const known = new Set(existing.map((i) => i.fp));
+  let added = 0;
+  for (const p of problems) {
+    const text = p.where ? `${p.where}: ${p.problem}` : p.problem;
+    const fp = 'outline|' + fingerprint('outline.md', p.problem);
+    if (known.has(fp)) continue;
+    known.add(fp);
+    await store.saveIssue({ storyId, file: 'outline.md', quote: '', problem: text, type: 'outline structure', model: model.label, ts: Date.now(), fp, status: 'open' });
+    added++;
+  }
+  await store.addChat(storyId, 'system', `Outline check found ${problems.length} structural problem${problems.length === 1 ? '' : 's'} in the plan${added < problems.length ? ` (${problems.length - added} already in Issues)` : ''}, so the prose checks were skipped. They're in Issues. Fix the outline (notes on the Outline tab, or ask in chat), then Draft story again.`);
+  return false;
+}
+
 async function jobChecks(settings, job, signal) {
   const { storyId } = job;
+  if (settings.checks.outlineFirst !== false && job.i === 0 && !job.outlineDone) {
+    if (!(await outlineCheck(settings, job, signal))) return;
+    job = { ...job, outlineDone: true };
+    await store.saveJob(job);
+  }
   for (; job.i < job.passes.length; job.i++) {
     const pass = job.passes[job.i];
     const model = { ...(store.modelByKey(settings, pass.model) || settings.models[0]), step: 'checks' };
@@ -524,7 +573,7 @@ async function jobChecks(settings, job, signal) {
     let j;
     try {
       j = await structured(settings, model, storyId, {
-        messages: [{ role: 'system', content: P.check(pass.type, settings.checks.custom, ignored) },
+        messages: [{ role: 'system', content: P.check(pass.type, settings.checks.custom, ignored, settings.checks.maxIssues || 50) },
           { role: 'user', content: context({ notes: c.notes, brief: c.brief, characters: c.characters, outline: c.outline, story: c.storyText }) }],
         temperature: settings.temps.checks }, 'issues', ISSUE_SCHEMA, signal, (t, th) => { got = t.length; thinking = !!th && !t; });
     } finally { clearInterval(timer); }
@@ -564,12 +613,12 @@ async function jobChecks(settings, job, signal) {
 }
 
 // A JSON-structured request: strict schema where supported, plain JSON otherwise.
-async function structured(settings, model, storyId, body, key, schema, signal, onDelta) {
+async function structured(settings, model, storyId, body, key, schema, signal, onDelta, who = 'Check') {
   let res;
   try { res = await chat(settings, model, { ...body, response_format: { type: 'json_schema', json_schema: { name: key, strict: true, schema } } }, { signal, onDelta }); }
   catch (e) { if (e.status !== 400) throw e; res = await chat(settings, model, { ...body, response_format: { type: 'json_object' } }, { signal, onDelta }); }
   await store.addUsage(storyId, model, res.usage);
-  return readJSONList(res, key, `Check (${model.label})`);
+  return readJSONList(res, key, `${who} (${model.label})`);
 }
 
 export async function setIssue(issueId, statusVal) {

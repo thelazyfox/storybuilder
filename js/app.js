@@ -7,7 +7,7 @@ import { exportZip, importZip } from './backup.js';
 import { importVeniceChat } from './veniceimport.js';
 import { DEFAULT_SYSTEM_PROMPT, parseOutline, outlineSections, fileLabel } from './prompts.js';
 
-export const VERSION = '0.4.6';
+export const VERSION = '0.4.7';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const view = $('view');
@@ -656,7 +656,6 @@ async function tabMore(c, resume) {
     const ch = store.beginChange(id, 'Standing instructions');
     await store.writeFile(id, 'notes.md', $('mNotes').value, ch); await store.commitChange(ch); toast('Saved.');
   };
-  view.querySelectorAll('select[data-think]').forEach((el) => el.onchange = async () => { s.thinking[el.dataset.think] = el.value; await save(); toast('Saved.'); });
   view.querySelectorAll('select[data-step]').forEach((sel) => sel.onchange = async () => {
     const s = await store.getStory(id); s.models = s.models || {};
     if (sel.value) s.models[sel.dataset.step] = sel.value; else delete s.models[sel.dataset.step];
@@ -712,6 +711,8 @@ async function renderSettings(sub) {
     <div id="passes">${s.checks.passes.map((p, i) => `<div class="pass"><select data-ptype="${i}">${Object.entries(CHECK_TYPES).map(([k, n]) => `<option value="${k}" ${p.type === k ? 'selected' : ''}>${n}</option>`).join('')}</select><select data-pmodel="${i}">${modelOptions(s, p.model)}</select><button class="btn" data-prm="${i}" aria-label="Remove pass">✕</button></div>`).join('')}</div>
     <div class="row"><button class="btn sm" id="passAdd">Add pass</button></div>
     <label class="f">Repeat the list</label><input type="number" id="repeats" min="1" max="5" value="${s.checks.repeats}">
+    <label class="f">Most issues reported per pass</label><input type="number" id="maxIssues" min="5" max="200" value="${s.checks.maxIssues}">
+    <label class="row" style="margin-top:12px;gap:8px"><input type="checkbox" id="outlineFirst" ${s.checks.outlineFirst !== false ? 'checked' : ''}> Check the outline's structure first; if it has problems, stop and report them instead of checking the prose</label>
     <label class="f">Custom check instructions (for "Custom" passes)</label><textarea id="custom" rows="3">${esc(s.checks.custom)}</textarea>
 
     <h2>Humanizer</h2>
@@ -754,6 +755,8 @@ async function renderSettings(sub) {
     await save(); render();
   });
   view.querySelectorAll('[data-test]').forEach((el) => el.onclick = () => runModelCheck(s, s.models[+el.dataset.test]));
+  $('maxIssues').onchange = async (e) => { const v = Math.max(5, Math.min(200, +e.target.value || 50)); s.checks.maxIssues = v; e.target.value = v; await save(); toast('Saved.'); };
+  $('outlineFirst').onchange = async (e) => { s.checks.outlineFirst = e.target.checked; await save(); toast('Saved.'); };
   view.querySelectorAll('select[data-think]').forEach((el) => el.onchange = async () => { s.thinking[el.dataset.think] = el.value; await save(); toast('Saved.'); });
   view.querySelectorAll('select[data-step]').forEach((el) => el.onchange = async () => { s.steps[el.dataset.step] = el.value; await save(); toast('Saved.'); });
   view.querySelectorAll('[data-ptype]').forEach((el) => el.onchange = async () => { s.checks.passes[+el.dataset.ptype].type = el.value; await save(); });

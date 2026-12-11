@@ -27,6 +27,8 @@ export const DEFAULT_SETTINGS = {
     ],
     repeats: 1,
     custom: '',
+    maxIssues: 50,
+    outlineFirst: true,
   },
   temps: { writing: 0.8, editing: 0.5, checks: 0.2 },
   systemPrompt: DEFAULT_SYSTEM_PROMPT,

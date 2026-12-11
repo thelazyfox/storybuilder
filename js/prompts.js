@@ -133,10 +133,10 @@ ${TOOLS_RULES}`,
 Phase: ISSUE. A check flagged an issue that needs the author's direction. Discuss it if the author asks questions; when they give direction, make the fix.
 ${TOOLS_RULES}`,
 
-  check: (type, custom, ignored) => `${B()}
+  check: (type, custom, ignored, cap) => `${B()}
 
 You are reviewing the whole story. Focus: ${checkFocus(type, custom)}
-Report real problems only; an empty list is a fine answer. Problems that span parts count. For each issue:
+Report real problems only; an empty list is a fine answer. Problems that span parts count. Report at most ${cap} issues, the most important first; later passes catch the rest. For each issue:
 - file: the story/NN.md file the fix goes in (for a problem that touches several parts, one issue per passage); an empty string if it points at no single passage (e.g. a missing beat)
 - quote: an exact, verbatim passage from that file (copy it character for character, a sentence up to a paragraph) that the fix replaces; an empty string if file is empty
 - problem: what is wrong, briefly
@@ -144,6 +144,17 @@ Report real problems only; an empty list is a fine answer. Problems that span pa
 - replacement: for "auto", the exact text to replace the quote with (follow the author's standing instructions); for "needs_author", an empty string
 ${ignored.length ? '\nThe author has chosen to ignore these; do not report them again:\n' + ignored.map((i) => `- ${i.file ? i.file + ': ' : ''}${i.problem}`).join('\n') : ''}
 Respond only with JSON: {"issues":[{"file":"story/03.md","quote":"...","problem":"...","fix_type":"auto","replacement":"..."}]}`,
+
+  // A structural review of the plan alone, run before the prose checks.
+  checkOutline: (ignored, cap) => `${B()}
+
+You are reviewing the outline (with characters and brief) before the prose is checked. There is no prose here; judge the plan itself.
+Focus: STRUCTURE: does the plan hold together; pacing across parts; each part's purpose; setups that pay off and payoffs that are set up; motivations that make sense; contradictions between parts or with characters.md; whether the ending lands; parts that drag, rush, repeat or are missing a needed beat.
+Report real problems only; an empty list is a fine answer, and minor quibbles are not worth stopping for. Report at most ${cap}, the most important first. For each:
+- where: the part(s) involved, e.g. "Part 3" or "Parts 2 and 6", or "Characters", or "Whole outline"
+- problem: what is wrong and what would fix it, in one to three sentences
+${ignored.length ? '\nThe author has chosen to ignore these; do not report them again:\n' + ignored.map((i) => `- ${i.problem}`).join('\n') : ''}
+Respond only with JSON: {"problems":[{"where":"Part 3","problem":"..."}]}`,
 };
 
 // The Humanizer skill, adapted for fiction (skills/humanizer/FICTION.md, MIT), applied
@@ -174,6 +185,10 @@ function checkFocus(type, custom) {
     custom: custom || 'Anything the author would want fixed.',
   }[type] || type;
 }
+export const OUTLINE_CHECK_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['problems'],
+  properties: { problems: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['where', 'problem'], properties: { where: { type: 'string' }, problem: { type: 'string' } } } } },
+};
 export const ISSUE_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['issues'],
   properties: {
